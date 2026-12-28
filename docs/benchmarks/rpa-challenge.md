@@ -36,6 +36,14 @@ The [RPA Challenge](https://www.rpachallenge.com/) is a public test for automati
 The page does not tell programs which label belongs to which box. Before this test Chopper could not find these boxes by name, and a recording with several
 nameless boxes would have used the first one. Now it uses the words in front of a box, and a replay stops if it is still unclear which box is meant.
 
+## With an AI making the recording
+
+Later the same day a real AI, working through Chopper's app, got one sentence: fill in and submit one practice round, and save it as a Chop. It found the 7 boxes,
+filled them in and asked before Submit, about 50 s in all. Replaying that Chop without AI, the site said 70 of 70 twice, in 33.8 s and 31.5 s. A script approved the Submits here too.
+
+Then the page was switched to Romanian, so most labels had new names. The Chop stopped at the first box, the AI repaired it, and the repaired version filled in the Romanian form
+3 of 3 times without AI, in a new process. The first repair did not survive a restart, because Chopper had hidden the label "Numele de Familie" as if it were a person's name. That is fixed.
+
 ## Run it yourself
 
 After [setting Chopper up from the source](../../README.md#set-it-up-from-the-source), with Google Chrome installed:

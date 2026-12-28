@@ -48,7 +48,7 @@ def build_server() -> MCPServer:
     server = MCPServer(
         name="chopper",
         title="Chopper OS automation",
-        version="0.1.0",
+        version="0.1.1",
         instructions=INSTRUCTIONS,
         lifespan=_lifespan,
     )

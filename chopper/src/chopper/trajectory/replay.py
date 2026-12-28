@@ -8,7 +8,7 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Mapping, get_type_hints
 from urllib.parse import urlparse
 
@@ -22,7 +22,7 @@ from ..core import clips, usertasks
 from ..core.settings import guard_settings, repair_settings, replay_settings, tasks_settings
 from ..db.store import ChopStore
 from .cards import browser_windows
-from .record import LEAF_NAME, norm, param_names, target_key
+from .record import LEAF_NAME, name_mark, norm, param_names, portable, shown, target_key
 
 Tools = Mapping[str, Callable[..., dict[str, Any]]]
 UNCERTAIN_CODES = {Code.TIMEOUT, Code.SESSION, Code.PROTOCOL}  # a sending step that ended so may have sent (D34)
@@ -121,11 +121,18 @@ class _Run:
             name = str(self.resolve(desc["name"]))
             desc = {**desc, "keyword": name, "path": LEAF_NAME.sub(lambda _m: f'"{name}"', desc["path"])}
         want, end = norm(desc["path"]), time.monotonic() + replay_settings().element_wait_s
+        hidden = "{{" in want.rsplit(" > ", 1)[-1]  # its own name was hidden: others may look the same
+        marked = hidden and "mark" in desc
         while True:
-            found = _call(self.tools, "find_elements", {"target": target, "keywords": [desc["keyword"]]})
-            matches = [m for r in (found.get("data") or {}).get("results") or [] for m in r["matches"]]
-            hit = [m for m in matches if norm(m["path"]) == want] or \
-                  [m for m in matches if norm(m["path"]).rsplit(" > ", 1)[-1] == want.rsplit(" > ", 1)[-1]] or \
+            matches, page, more = [], 1, True
+            while more:
+                data = _call(self.tools, "find_elements", {"target": target, "keywords": [desc["keyword"]], "page": page}).get("data") or {}
+                matches += [m for r in data.get("results") or [] for m in r["matches"]]
+                more, page = hidden and data.get("more"), page + 1
+            seen = [(m, {norm(m["path"]), norm(shown(m["path"]))}) for m in matches]  # what is hidden differs between processes
+            hit = [m for m in matches if name_mark(m["path"]) == desc["mark"]] if marked else \
+                  [m for m, paths in seen if want in paths] or \
+                  [m for m, paths in seen if want.rsplit(" > ", 1)[-1] in {p.rsplit(" > ", 1)[-1] for p in paths}] or \
                   [m for m in matches if not LEAF_NAME.search(want) and "type" in m["actions"]  # recorded before labels counted
                    and norm(m["path"]).rsplit(" > ", 1)[-1].split(' "')[0] == want.rsplit(" > ", 1)[-1]]
             if hit or target.get("surface") != "browser" or time.monotonic() >= end:
@@ -141,6 +148,9 @@ class _Run:
                            keyword=desc["keyword"], path=desc["path"], candidates=[m["path"] for m in matches])
         if target.get("surface") == "browser" and len(hit) > 1 and not LEAF_NAME.search(want) and "type" in hit[0]["actions"]:
             raise _Resolve("several text fields without a name fit the recorded one; not guessing which", target, hit[0]["ref"],
+                           keyword=desc["keyword"], path=desc["path"], candidates=[m["path"] for m in hit])
+        if hidden and not marked and len({m["ref"] for m in hit}) > 1:
+            raise _Resolve("several elements whose names Chopper hides fit the recorded one; not guessing which", target, hit[0]["ref"],
                            keyword=desc["keyword"], path=desc["path"], candidates=[m["path"] for m in hit])
         self.last_ref[target_key(target)] = hit[0]["ref"]
         return hit[0]["ref"]
@@ -194,6 +204,7 @@ def replay(slug: str, store: ChopStore, tools: Tools, version_id: str | None = N
     view = store.version(version_id) if version_id else store.latest_verified(slug)
     if view is None:
         return err(Code.NOT_FOUND, f"no verified version of chop {slug!r}")
+    view = replace(view, steps=[replace(s, inputs=portable(s.inputs)) for s in view.steps])  # recorded before portable()
     params = params or {}
     needed = param_names([s.inputs for s in view.steps])
     if needed != set(params):

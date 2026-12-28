@@ -5,14 +5,19 @@ Run-specific identities are replaced by markers so a later run can re-resolve th
   {"$window": {"session", "class", "title"}}        an hwnd, re-found by class + title
   {"$element": {"target", "keyword", "path"}}       a ref, re-found with find_elements + path
                                                     + "name": {"$param"} when its name is a param's example value
+                                                    + "mark" when its name was hidden (see portable)
   {"$param": "name"}                                an input equal to a param's example value, given at replay
 """
 from __future__ import annotations
 
+import hmac
 import re
+import secrets
 import threading
 from typing import Any
 
+from ..core.paths import DATA_DIR
+from ..core.redaction import get_redactor
 from ..core.redaction.boundary import redact_value
 from ..core.settings import replay_settings
 from ..db.store import ChopStore, StepSpec
@@ -88,8 +93,49 @@ def target_key(target: dict[str, Any]) -> str:
     return f"browser:{target.get('window') or 'main'}"
 
 
+def shown(path: str) -> str:
+    """The path with the names this process hid; only for comparing, never returned or stored."""
+    return get_redactor().pmap.resolve(path)
+
+
+def _name_key() -> bytes:
+    file = DATA_DIR / "names.key"
+    if not file.exists():
+        file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = file.with_suffix(f".{secrets.token_hex(4)}.tmp")
+        tmp.write_bytes(secrets.token_bytes(32))
+        try:
+            tmp.rename(file)
+        except FileExistsError:  # another process was first
+            tmp.unlink()
+    return file.read_bytes()
+
+
+def name_mark(path: str) -> str | None:
+    """A fingerprint of a hidden element's own name, made with this PC's key: tells two hidden names apart without storing them."""
+    leaf = shown(path).rsplit(" > ", 1)[-1]
+    return None if _PLACEHOLDER.search(leaf) else hmac.new(_name_key(), norm(leaf).encode(), "sha256").hexdigest()[:24]
+
+
+def portable(value: Any) -> Any:
+    """Only the process that hid a name knows its number: keep {{TYPE}} and the name's mark, and look for the element by its kind."""
+    if isinstance(value, list):
+        return [portable(v) for v in value]
+    if not isinstance(value, dict):
+        return value
+    out = {k: portable(v) for k, v in value.items()}
+    if (el := out.get("$element")) and _PLACEHOLDER.search(f"{el['keyword']} {el['path']}"):
+        path = _PLACEHOLDER.sub(r"{{\1}}", el["path"])
+        leaf = el["path"].rsplit(" > ", 1)[-1]
+        out["$element"] = el = {**el, "path": path, "keyword": leaf.split(' "')[0] if _PLACEHOLDER.search(el["keyword"]) else el["keyword"]}
+        if _PLACEHOLDER.search(leaf) and "name" not in el and (mark := name_mark(value["$element"]["path"])):
+            el["mark"] = mark
+    return out
+
+
 def make_step(step_key: str, tool: str, inputs: dict[str, Any], requires_approval: bool = False) -> StepSpec:
     """A step from already marked and redacted inputs (recorder and repair)."""
+    inputs = portable(inputs)
     return StepSpec(
         step_key=step_key, surface=SURFACE[tool], action=tool,
         target={k: inputs[k] for k in ("session_id", "hwnd") if k in inputs},

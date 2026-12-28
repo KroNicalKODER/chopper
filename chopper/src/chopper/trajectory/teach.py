@@ -263,8 +263,8 @@ def discard() -> dict[str, Any]:
 
 
 def _path(raw: str) -> str:
-    """As find_elements returns it (redacted, then shortened), placeholder numbers dropped: replay compares norm()."""
-    return norm(engine.shorten_labels(redact_value(raw)))
+    """As find_elements returns it (redacted, then shortened); make_step drops the placeholder numbers."""
+    return engine.shorten_labels(redact_value(raw))
 
 
 def save(store: ChopStore, slug: str, title: str, params: dict[str, str], directions: str = "") -> dict[str, Any]:
