@@ -51,7 +51,8 @@ def _match(graph: dict[str, Node], ev: dict[str, Any]) -> Node | None:
     x, y = ev.get("x", -1), ev.get("y", -1)
     real = [n for n in graph.values() if n.actions and "." not in n.ref and n.ref != "0"]
     inside = [n for n in real if n.rect and n.rect[0] <= x <= n.rect[2] and n.rect[1] <= y <= n.rect[3]]
-    same = [n for n in real if n.role == ev.get("role") and norm(n.name) == norm(ev.get("name"))]
+    same = [n for n in real if n.role == ev.get("role") and (norm(n.name) == norm(ev.get("name"))
+                                                             or not ev.get("name") and n in inside)]
     want = "type" if ev["k"] == "type" else "click"
     for pool in ([n for n in inside if n in same], same if len(same) == 1 else [], [n for n in inside if want in n.actions]):
         if pool:

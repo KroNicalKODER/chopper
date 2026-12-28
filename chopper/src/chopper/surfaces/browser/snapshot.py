@@ -13,6 +13,7 @@ import re
 from typing import Iterator
 
 from ...core.discovery import Node
+from ...core.settings import discovery_settings
 
 _LINE = re.compile(r"^(?P<indent>\s*)- (?P<body>.*)$")
 _HEAD = re.compile(r'^(?P<role>[^\s":\[]+)(?:\s+"(?P<name>(?:[^"\\]|\\.)*)")?(?P<rest>.*)$')
@@ -20,6 +21,7 @@ _ATTR = re.compile(r"\[([^\]=]+)(?:=([^\]]*))?\]")
 _CLICK = {"button", "link", "checkbox", "radio", "menuitem", "menuitemcheckbox", "menuitemradio", "tab",
           "option", "switch", "treeitem", "combobox"}
 _TYPE = {"textbox", "searchbox", "combobox", "spinbutton"}
+_FIELDS = _TYPE | {"checkbox", "radio", "switch", "slider", "listbox"}
 ROOT = "0"
 
 
@@ -58,12 +60,61 @@ def _rect(box: str | None) -> list[int] | None:
     return [x, y, x + w, y + h] if w > 0 and h > 0 else None
 
 
+def _label_text(nodes: list[Node], by_ref: dict[str, Node]) -> str:
+    """The last words in this stretch of the page; the words on buttons and links are no label."""
+    for n in reversed(nodes):
+        parent = by_ref.get(n.parent or "")
+        if (n.role not in _CLICK | _FIELDS | {"img"} and not (parent and parent.role in _CLICK)
+                and any(c.isalnum() for c in n.name)):
+            return n.name if len(n.name) <= discovery_settings().label_beside_max_chars else ""
+    return ""
+
+
+def _label_beside(nodes: list[Node], at: int, by_ref: dict[str, Node], index: dict[str, int]) -> str:
+    """The label in front of a text field the page gave no name. "" when it is not clear which words belong to it."""
+    def end(i: int) -> int:
+        return next((j for j in range(i + 1, len(nodes)) if nodes[j].depth <= nodes[i].depth), len(nodes))
+
+    top = nodes[at].parent
+    for _ in range(discovery_settings().label_beside_levels):
+        if top is None or top == ROOT:
+            return ""
+        start, stop = index[top], end(index[top])
+        if sum(n.role in _FIELDS for n in nodes[start:stop]) == 1:
+            if text := _label_text(nodes[start + 1:at], by_ref):
+                return text
+            top = nodes[start].parent
+            continue
+        # several fields side by side: only when each has its own words right in front of it
+        parts = [nodes[i:end(i)] for i in range(start + 1, stop) if nodes[i].parent == top]
+        label = ""
+        for before, part in zip([[], *parts], parts):
+            if any(n.role in _FIELDS for n in part):
+                text = "" if any(n.role in _FIELDS for n in before) else _label_text(before, by_ref)
+                if not text:
+                    return ""
+                if nodes[at] in part:
+                    label = text if sum(n.role in _FIELDS for n in part) == 1 else ""
+        return label
+    return ""
+
+
+def _name_fields(nodes: list[Node], unnamed: list[int]) -> None:
+    """Page order. Two fields with the same words keep no name: the words do not tell them apart."""
+    by_ref, index = {n.ref: n for n in nodes}, {n.ref: i for i, n in enumerate(nodes)}
+    labels = {i: _label_beside(nodes, i, by_ref, index) for i in unnamed}
+    for i, text in labels.items():
+        if text and list(labels.values()).count(text) == 1:
+            nodes[i].name = text
+
+
 def parse(snapshot: str, title: str = "", viewport_h: int | None = None) -> list[Node]:
     """Returns nodes breadth-first (parents before children)."""
     root = Node(ROOT, None, 0, title, "document", "document")
     nodes = [root]
     stack: list[tuple[int, Node]] = [(-1, root)]
     counts: dict[str, int] = {}
+    unnamed: list[int] = []
     for line in snapshot.splitlines():
         m = _LINE.match(line)
         if not m:
@@ -93,8 +144,11 @@ def parse(snapshot: str, title: str = "", viewport_h: int | None = None) -> list
         offscreen = bool(rect and viewport_h and (rect[3] <= 0 or rect[1] >= viewport_h))
         node = Node(attrs.get("ref") or f"{parent.ref}.{k}", parent.ref, parent.depth + 1, name or text,
                     role, role, attrs.get("placeholder", ""), rect, offscreen, _actions(role, attrs))
+        if role in _TYPE and not name:
+            unnamed.append(len(nodes))
         nodes.append(node)
         stack.append((indent, node))
+    _name_fields(nodes, unnamed)
     nodes.sort(key=lambda n: n.depth)  # stable: DFS order within a level -> BFS
     return nodes
 
@@ -124,4 +178,18 @@ if __name__ == "__main__":
     assert ns["e10"].name == "Some inline text" and ns["e10"].actions == []
     assert ns["e3.3"].name == "loose text" and ns["e3.3"].role == "text"
     assert [n.depth for n in parse(sample)] == sorted(n.depth for n in parse(sample))
+    def names(text: str) -> list[str]:
+        return [n.name for n in parse("- generic [ref=e1]:\n" + text) if n.role == "textbox"]
+    wrapped = """  - generic [ref=e2]:
+    - text: First Name
+    - textbox [ref=e3]: Asha
+  - generic [ref=e4]:
+    - text: Email
+    - textbox [ref=e5]"""
+    assert names(wrapped) == ["First Name", "Email"]
+    assert names("  - text: City\n  - textbox [ref=e2]\n  - text: Phone\n  - textbox [ref=e3]") == ["City", "Phone"]
+    assert names("  - textbox [ref=e2]\n  - text: City\n  - textbox [ref=e3]\n  - text: Phone") == ["", ""]  # words behind
+    assert names(wrapped.replace("Email", "First Name")) == ["Asha", ""]  # the same words twice tell nothing
+    assert names('  - text: City\n  - textbox "Town" [ref=e2]') == ["Town"]  # the page's own name wins
+    assert names('  - button "Help" [ref=e2]:\n    - text: Help\n  - textbox [ref=e3]') == [""]
     print("snapshot self-check: PASS")

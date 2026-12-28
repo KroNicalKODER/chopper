@@ -20,3 +20,6 @@ notebooks/.tools/
 # local editor/agent settings
 .claude/settings.local.json
 .continue/
+
+# cache of the text counter (tiktoken)
+chopper/tiktoken/

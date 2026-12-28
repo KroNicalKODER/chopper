@@ -59,6 +59,7 @@ Keep the Chopper app open: that is where you approve things.
 
 - [Using Chopper](docs/GUIDE.md)
 - [How it is built, and what has been tested](chopper/README.md)
+- [Test: the RPA Challenge](docs/benchmarks/rpa-challenge.md), 70 of 70 fields right in 4 of 4 runs, replayed without AI
 - [Privacy](PRIVACY.md)
 - [Contributing](CONTRIBUTING.md)
 

@@ -441,6 +441,10 @@ catches browser field values, Notepad text and extra windows; expiry is checked 
 server processes are marked failed when the store opens (`run.owner_pid`). An idle agent still keeps a held run
 open until its next call.
 
+Text fields without a name (2026-12-28): when a page does not say which label belongs to a field, the words in front of it count as its name, in
+`find_elements`, replay and Teach. Two fields with the same words stay nameless, and a replay stops when several nameless fields fit.
+`probes/verify_label_beside.py` 4/4; the public RPA Challenge 70 of 70 in 4 of 4 runs (`probes/bench_rpa_challenge.py`, `docs/benchmarks/rpa-challenge.md`).
+
 ## Not verified — do not present as working
 
 - Physical mouse/keyboard input on a named desktop (SendInput, SetCursorPos).

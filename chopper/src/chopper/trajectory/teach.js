@@ -17,6 +17,18 @@
     if (el.tagName === 'A') return el.hasAttribute('href') ? 'link' : 'generic';
     return TAG[el.tagName] || 'generic';
   };
+  const beside = el => {  // the words in front of a nameless text field, as snapshot.py reads them; told now, before the page moves its fields
+    if (!['textbox', 'searchbox', 'combobox', 'spinbutton'].includes(role(el))) return '';
+    for (let box = el.parentElement, i = 0; box && box !== document.body && i < 3; box = box.parentElement, i++) {
+      if (box.querySelectorAll('input,select,textarea,[contenteditable]').length > 1) return clean(el.previousSibling && el.previousSibling.textContent);
+      const r = document.createRange();
+      r.setStart(box, 0);
+      r.setEndBefore(el);
+      const t = clean(r.toString());
+      if (t) return t;
+    }
+    return '';
+  };
   const name = el => {  // close to the accessible name; Chopper checks it against its own snapshot
     const by = el.getAttribute('aria-labelledby');
     if (by) {
@@ -34,7 +46,7 @@
       const t = clean(el.innerText || el.textContent);
       if (t) return t;
     }
-    return clean(el.getAttribute('title') || el.getAttribute('placeholder') || el.getAttribute('alt'));
+    return clean(el.getAttribute('title') || el.getAttribute('placeholder') || el.getAttribute('alt')) || beside(el);
   };
   const isField = el => !!el && (el.isContentEditable || el.tagName === 'TEXTAREA' ||
                                  (el.tagName === 'INPUT' && !NOT_FIELD.includes((el.type || 'text').toLowerCase())));

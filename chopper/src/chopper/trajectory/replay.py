@@ -125,7 +125,9 @@ class _Run:
             found = _call(self.tools, "find_elements", {"target": target, "keywords": [desc["keyword"]]})
             matches = [m for r in (found.get("data") or {}).get("results") or [] for m in r["matches"]]
             hit = [m for m in matches if norm(m["path"]) == want] or \
-                  [m for m in matches if norm(m["path"]).rsplit(" > ", 1)[-1] == want.rsplit(" > ", 1)[-1]]
+                  [m for m in matches if norm(m["path"]).rsplit(" > ", 1)[-1] == want.rsplit(" > ", 1)[-1]] or \
+                  [m for m in matches if not LEAF_NAME.search(want) and "type" in m["actions"]  # recorded before labels counted
+                   and norm(m["path"]).rsplit(" > ", 1)[-1].split(' "')[0] == want.rsplit(" > ", 1)[-1]]
             if hit or target.get("surface") != "browser" or time.monotonic() >= end:
                 break
             time.sleep(0.2)  # a page can show it a moment later
@@ -137,6 +139,9 @@ class _Run:
             raise _Resolve("recorded element not found", target,
                            self.last_ref.get(target_key(target)) or (matches[0]["ref"] if matches else None),
                            keyword=desc["keyword"], path=desc["path"], candidates=[m["path"] for m in matches])
+        if target.get("surface") == "browser" and len(hit) > 1 and not LEAF_NAME.search(want) and "type" in hit[0]["actions"]:
+            raise _Resolve("several text fields without a name fit the recorded one; not guessing which", target, hit[0]["ref"],
+                           keyword=desc["keyword"], path=desc["path"], candidates=[m["path"] for m in hit])
         self.last_ref[target_key(target)] = hit[0]["ref"]
         return hit[0]["ref"]
 

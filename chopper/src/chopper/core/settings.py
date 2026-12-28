@@ -24,6 +24,8 @@ class DiscoverySettings(BaseSettings):
     find_near_limit: int = 5
     label_chars: int = 40  # element name shown in a path/outline label, cut after redaction
     label_raw_chars: int = 400  # name sent to the redactor; must exceed label_chars so the cut never splits a name
+    label_beside_max_chars: int = 80  # words in front of a nameless text field count as its label up to this length
+    label_beside_levels: int = 3  # and this many boxes further out in the page
     tree_outline_max_depth: int = 6
     tree_outline_max_nodes: int = 300
 
