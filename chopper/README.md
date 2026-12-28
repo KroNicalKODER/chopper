@@ -51,7 +51,7 @@ would reach the model.
 (`installer/chopper.iss`; `CHOPPER_ISCC` points at its compiler). An installed copy is recognised by the missing
 `pyproject.toml` (`core/paths.py`): data, logs and artifacts go to `%LOCALAPPDATA%\Chopper` (`CHOPPER_HOME`), and
 `core/first_run.py` downloads the hash-checked redaction model into `chopper-models/` (redaction refuses to return anything
-until it is there). `python -m chopper --quit` ends that copy only. Check: `probes/verify_installer.py`.
+until it is there). A release gets it as `ChopperSetup.exe`, the name the setup page's button uses. `python -m chopper --quit` ends that copy only. Check: `probes/verify_installer.py`.
 
 ## Tools
 

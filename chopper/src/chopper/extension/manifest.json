@@ -4,7 +4,7 @@
   "version": "0.1.5",
   "minimum_chrome_version": "125",
   "description": "Lets the Chopper app on this computer work in its own group of tabs. You see every step and can stop it.",
-  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApHKSRTz0kMu8H4+IRfR+QRtl+2OFqId+ralLLcIQLJOVV2Xe70ujV7Xg8hwdu5doB+Qv7DpwWjnk+TYqNtZvtnmuFAzt5ZAjiBy4pLgEp3rBbdHJK7DY7Vs6SpQGxKuTLQxL82Nui2piyu29RKzlDgrCxJHz5U4YwATVhfnd6C4NaDkPHY3p9fT+ceQjQinK2EirL3L66v33LV0NdlfI2dhD88dL1nnxz8qyruTbvEu1JPam4csEveBNcIa2i1FcVrwGPYCaQfTdgGgBIcd1eQwzk821iLZHPWXTDBi7TuNj4B+a9DESfsiszb8bRPgQ6+oG8+ilGk+0rdT2HL8PVQIDAQAB",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAkQ8YS9IHDGcNo1Xijk1IwPguonZK4fOT3yGq96+nnXut4tUJ6Dm5OP0npH9fgMB0tPRkzdxHSGhniB8A3dSrkKxuNfIchD5hBl4RGQ5F20we3wIkdSIr1YNXgJyuSUMsZTMyqy4Y+w7UZjAiCnJXF+khOE28Qb+jRb7xJiJxBnXjml4DsBQkRTTuNJkInZ44F0lkMJBRyRi7jglXD5n96PRzU3jOji6A/mOzsxpHC+tRKXdvpxnFHI4ILrtT0joRDz2ILhD0IQzFgJWyJmmaSdEH/3SoVD4ZCvyoCJ3e5KBBsZAtRmDL8E4qVRjpxEXvoLmxEo23bnPU3VlkZx0tBQIDAQAB",
   "background": {
     "service_worker": "background.js"
   },

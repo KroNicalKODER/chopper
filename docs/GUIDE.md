@@ -83,8 +83,8 @@ bar at the bottom shows which browser Chopper uses, the AI calls of the latest r
   go back to the grid.
 - **Your own Chrome, with Chopper's extension** (recommended): Chopper works in an orange "Chopper" tab group of your Chrome,
   in the background, with your logins; it cannot reach your other tabs. Click **Browser: ...** in the status bar, read the
-  risks and tick them, then follow the three steps (open `chrome://extensions`, turn on Developer mode, Load unpacked with
-  the folder shown). The status bar then says "your Chrome (extension)". The risks: Chopper acts as you on sites where you
+  risks and tick them. Then add it from the Chrome Web Store (once it is there; the setup page has the button) or from this PC
+  (open `chrome://extensions`, turn on Developer mode, Load unpacked with the folder shown). Use one of the two, not both. The status bar then says "your Chrome (extension)". The risks: Chopper acts as you on sites where you
   are logged in, so a mistake or a page that misleads the agent can affect real accounts; Chrome's permission covers all
   websites; other programs under your Windows account could use the connection; some sites forbid automation. To stop it in
   one tab, press **Cancel** on Chrome's bar or **Stop** in the extension's menu (the tab stays yours). **Turn off** in the

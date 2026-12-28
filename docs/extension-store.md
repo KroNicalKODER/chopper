@@ -48,8 +48,8 @@ Text for the listing, and the steps. Saved as a draft on 2026-12-28, not publish
 1. Make a developer account (Google charges a one-time fee) and turn on two-step sign-in.
 2. Run `installer/store_package.py` (from `chopper/`). It makes the zip and the pictures in `chopper/build/store/`. The zip has no `key`: the store refuses a manifest that holds one.
    Upload the zip and save it as a draft.
-3. On the item's Package tab, click **View public key**. Put that key in `manifest.json` (`key`) and the item's ID in `EXTENSION_ID` (`surfaces/browser/bridge.py`),
-   then run `probes/verify_extension.py`. Until then an installed Chopper can be told the ID with `CHOPPER_BROWSER_EXTENSION_IDS`.
+3. Done 2026-12-28: the store's public key is in `manifest.json` (`key`) and its ID in `EXTENSION_ID` (`surfaces/browser/bridge.py`), so the store's copy and one loaded from the PC
+   are the same extension to Chopper. A Chrome profile takes one of the two.
 4. Add the two pictures (1280x800), the small tile (440x280), the text above and the privacy policy. For the reviewer: a link to the installer and a short video.
-5. Put the store page's address in `site/links.js` (setup page). Change the app's setup steps from "Load unpacked" to the store page and build the installer.
+5. Put the store page's address in `site/links.js` (setup page) after Google's approval. The app links to the setup page, so the installer needs no rebuild for it.
 6. Submit for review only when the installer and the privacy policy have public addresses: the extension does nothing without the app, so a reviewer could not try it.

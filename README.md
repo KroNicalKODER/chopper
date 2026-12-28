@@ -15,7 +15,12 @@ security sandbox. Details: [docs/rules/20-security.md](docs/rules/20-security.md
 ## Status
 
 Early version, Windows only; Linux is planned. Chats with Claude Code are tested. Codex, Gemini and Kiro can be picked in the app but have not been
-run for real yet. The Chrome extension is loaded by hand for now.
+run for real yet. The Chrome extension comes with the app and is loaded by hand until the Chrome Web Store has it.
+
+## Install
+
+Follow the [setup page](https://kronicalkoder.github.io/chopper/): the app, your AI and the Chrome extension, step by step. The installer is under
+[Releases](https://github.com/KroNicalKODER/chopper/releases/latest). It needs no admin rights and is not signed, so Windows may warn about it.
 
 ## Set it up from the source
 
@@ -52,7 +57,6 @@ Keep the Chopper app open: that is where you approve things.
 
 ## More
 
-- [Setup page](site/index.html): the app, your AI and the Chrome extension, step by step
 - [Using Chopper](docs/GUIDE.md)
 - [How it is built, and what has been tested](chopper/README.md)
 - [Privacy](PRIVACY.md)

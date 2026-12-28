@@ -26,7 +26,7 @@ from ...core.paths import ARTIFACTS_DIR, DATA_DIR, LOGS_DIR
 from ...core.settings import browser_settings
 
 HOST_NAME = "com.chopper.bridge"
-EXTENSION_ID = "ckpepcnoaipmpngiclblacbilppihcfn"  # from the public "key" in extension/manifest.json
+EXTENSION_ID = "flicfffihedjjhoegbjopejncdacfodd"  # the store's; "key" in extension/manifest.json gives a copy loaded from this PC the same one
 EXTENSION_DIR = Path(__file__).resolve().parents[2] / "extension"
 HOME = DATA_DIR / "extension"
 INFO = HOME / "bridge.json"

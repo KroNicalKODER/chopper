@@ -25,6 +25,8 @@ Type: filesandordirs; Name: "{app}\chopper-runtime"
 
 [Files]
 Source: "{#App}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+Source: "..\..\LICENSE"; DestDir: "{app}"
+Source: "..\..\NOTICE"; DestDir: "{app}"
 
 [Dirs]
 Name: "{app}\chopper-models"

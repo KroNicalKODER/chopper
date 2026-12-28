@@ -180,8 +180,10 @@ python -m venv .venv
     <li><input type="checkbox" id="ext2"><div><label class="t" for="ext2">Switch it on in the app</label>
       <p>Click <b>Browser</b> at the bottom left of the Chopper app. Read the risks, tick the box and press <b>Set up the extension</b>.</p></div></li>
     <li><input type="checkbox" id="ext3"><div><label class="t" for="ext3">Add it to Chrome</label>
-      <p class="go" data-link="store"><a class="btn p">Open the Chrome Web Store</a></p>
-      <div data-nolink="store"><p>The extension is not in the Chrome Web Store yet, so you add it by hand:</p>
+      <div data-link="store"><p>From the store it updates by itself:</p><p class="go"><a class="btn p">Open the Chrome Web Store</a></p>
+        <p>Or load it from this PC. Choose one of the two, not both.</p></div>
+      <p data-nolink="store">The extension is not in the Chrome Web Store yet, so you load it from this PC:</p>
+      <div>
         <ul><li>Open this address in Chrome:</li></ul><div class="cmd"><pre>chrome://extensions</pre></div>
         <ul><li>Turn on <b>Developer mode</b> at the top right.</li><li>Click <b>Load unpacked</b> and choose the folder that the Chopper app shows.</li></ul></div></div></li>
     <li><input type="checkbox" id="ext4"><div><label class="t" for="ext4">Check that it is connected</label>

@@ -45,7 +45,7 @@ class BrowserSettings(BaseSettings):
     mode: Literal["chromium", "chrome"] = "chrome"
     # B25: when Chopper's Chrome extension is connected, windows are tabs in the user's own Chrome; else `mode` applies
     extension: bool = True
-    extension_ids: tuple[str, ...] = ()  # further ids allowed to start the bridge (the Web Store gives its own)
+    extension_ids: tuple[str, ...] = ()  # further ids allowed to start the bridge
     wait_timeout_s: float = 30.0  # browser_wait default and most
     wait_max_s: float = 300.0
     wait_poll_s: float = 0.25
