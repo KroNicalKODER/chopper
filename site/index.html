@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Set up Chopper</title>
+<meta name="description" content="Install the Chopper app, connect your AI and add the Chrome extension, step by step.">
+<link rel="icon" href="img/icon.png">
+<style>
+@font-face{font-family:"IBM Plex Sans";font-weight:100 700;font-display:swap;src:url(fonts/ibm-plex-sans-latin.woff2) format("woff2")}
+@font-face{font-family:"IBM Plex Mono";font-weight:400;font-display:swap;src:url(fonts/ibm-plex-mono-400-latin.woff2) format("woff2")}
+@font-face{font-family:"IBM Plex Mono";font-weight:600 700;font-display:swap;src:url(fonts/ibm-plex-mono-600-latin.woff2) format("woff2")}
+:root{color-scheme:dark;--bg:#0b1320;--p0:#08101b;--p1:#0f1a2a;--p2:#152338;--p3:#1b2c45;--line:#1f3048;--line2:#2a3f5d;
+  --fg:#e6edf5;--fg2:#a9b8cb;--org:#ff7a1a;--org-ink:#1a0d00;--ok:#7fd1a4;--warn:#ffb224;--ink:#1b1a16;--ink2:#4f4b43;
+  --mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;--ui:"IBM Plex Sans","Segoe UI",system-ui,sans-serif}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{scroll-behavior:smooth;scroll-padding-top:24px;scrollbar-color:var(--line2) var(--bg)}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 var(--ui)}
+::selection{background:rgba(255,122,26,.4)}
+:focus-visible{outline:2px solid var(--org);outline-offset:3px;border-radius:3px}
+a{color:#ffa463;text-underline-offset:3px}a:hover{color:#ffc296}
+h1,h2,h3{text-wrap:balance;line-height:1.2;margin:0}
+p{margin:0 0 12px;max-width:68ch}
+.page{max-width:1160px;margin:0 auto;padding:40px 32px 72px;display:grid;grid-template-columns:300px minmax(0,1fr);gap:0 64px}
+header{grid-column:1/-1;display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 22px;align-items:center;margin-bottom:44px}
+header svg{width:76px;height:76px;padding:12px;border-radius:17px;background:var(--org);color:var(--org-ink);fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round}
+h1{font-size:40px;font-weight:650;letter-spacing:-.02em}
+header p{margin:6px 0 0;color:var(--fg2);font-size:18px}
+
+/* the three strips, as on the app's run board */
+nav{position:sticky;top:24px;align-self:start;display:grid;gap:10px}
+.strip{display:grid;grid-template-columns:minmax(0,1fr) 62px;color:var(--ink);text-decoration:none;border-radius:3px;background:#e9e2cf;box-shadow:0 2px 5px rgba(0,0,0,.4)}
+.strip:hover{color:var(--ink);filter:brightness(1.05)}
+.strip.ai{background:#dcd6f0}.strip.web{background:#d4e3f1}.strip.done{background:#cfd6cf}
+.strip[aria-current]{outline:2px solid var(--org);outline-offset:2px}
+.strip>span{padding:10px 12px 8px;min-width:0}
+.strip b{display:block;font:700 15px/1.3 var(--mono);text-transform:uppercase;letter-spacing:.02em}
+.strip small{display:block;font-size:13.5px;color:var(--ink2)}
+.strip .n{border-left:1px solid rgba(0,0,0,.18);font:600 15px/1.3 var(--mono);text-align:right;font-variant-numeric:tabular-nums}
+.ticks{grid-column:1/-1;display:flex;gap:3px;padding:0 12px 9px}
+.ticks i{flex:1;height:5px;background:rgba(0,0,0,.18);transition:background-color .2s ease-out}.ticks i.on{background:#2d6b4a}
+nav button{justify-self:start;margin-top:4px}
+
+section{padding-bottom:60px}
+h2{font-size:28px;font-weight:650;letter-spacing:-.01em;margin-bottom:8px}
+.lead{color:var(--fg2);margin-bottom:22px}
+.seg{display:inline-flex;flex-wrap:wrap;gap:2px;padding:3px;margin:0 0 24px;background:var(--p0);border:1px solid var(--line2);border-radius:8px}
+.seg button{font:500 15px var(--ui);color:var(--fg2);background:none;border:0;border-radius:6px;padding:9px 15px;cursor:pointer}
+.seg button:hover{color:var(--fg)}.seg button[aria-pressed=true]{background:var(--p3);color:var(--fg)}
+.steps{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.steps>li{display:grid;grid-template-columns:22px minmax(0,1fr);gap:0 16px;padding:18px 0 10px;border-bottom:1px solid var(--line)}
+.steps input[type=checkbox]{appearance:none;width:22px;height:22px;margin:2px 0 0;border:1.5px solid #6d84a3;border-radius:5px;background:var(--p0);cursor:pointer;display:grid;place-items:center}
+.steps input:hover{border-color:var(--fg)}
+.steps input:checked{background:var(--ok);border-color:var(--ok)}
+.steps input:checked::after{content:"";width:6px;height:11px;margin-top:-3px;border:solid #0b1320;border-width:0 2.5px 2.5px 0;transform:rotate(45deg)}
+.steps label.t{font-size:18px;font-weight:600;line-height:1.4;cursor:pointer;display:block;margin-bottom:5px}
+.steps input:checked+div>label.t{color:var(--fg2)}
+.steps p,.steps ul{color:#c9d5e3}.steps ul{margin:0 0 12px;padding-left:20px;max-width:66ch}.steps li li{margin-bottom:5px}
+.steps b{color:var(--fg);font-weight:600}
+code{font:.9em var(--mono);background:var(--p2);border-radius:4px;padding:2px 5px;overflow-wrap:anywhere}
+.cmd{position:relative;margin:2px 0 14px;background:var(--p0);border:1px solid var(--line2);border-radius:7px;display:flex;align-items:flex-start}
+.cmd pre{margin:0;flex:1;min-width:0;padding:13px 16px;font:14px/1.65 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.btn{display:inline-flex;align-items:center;font:600 15px var(--ui);color:var(--fg);background:var(--p2);border:1px solid var(--line2);border-radius:6px;padding:9px 16px;text-decoration:none;cursor:pointer}
+.btn:hover{background:var(--p3);color:var(--fg)}
+.btn.p{background:var(--org);border-color:var(--org);color:var(--org-ink)}.btn.p:hover{background:#ff8f3f}
+.cmd .btn{margin:7px;padding:5px 12px;font-size:14px;min-width:74px;justify-content:center}
+.go{margin:2px 0 14px}
+.soon{color:var(--warn)!important}
+.pick{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin:0 0 14px}
+select{font:16px var(--ui);color:var(--fg);background:var(--p0);border:1px solid var(--line2);border-radius:6px;padding:8px 10px;max-width:100%}
+figure{margin:26px 0 0}figure img{display:block;width:100%;height:auto;border:1px solid var(--line2);border-radius:8px}
+figcaption{color:var(--fg2);font-size:14.5px;margin-top:9px;max-width:68ch}
+details{border-top:1px solid var(--line)}details:last-of-type{border-bottom:1px solid var(--line)}
+summary{padding:14px 0;font-weight:600;font-size:17px;cursor:pointer}summary::marker{color:var(--org)}summary:hover{color:#fff}
+details p{color:#c9d5e3}
+footer{grid-column:2;color:var(--fg2);font-size:15px}
+@media (max-width:900px){
+  .page{grid-template-columns:minmax(0,1fr);padding:26px 18px 48px}
+  header{margin-bottom:28px;gap:0 16px}header svg{width:56px;height:56px;padding:9px;border-radius:13px}h1{font-size:30px}header p{font-size:16px}
+  nav{position:static;margin-bottom:44px}footer{grid-column:1}
+  .seg{display:flex}.seg button{flex:1 1 130px}}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}
+</style></head>
+<body><div class="page">
+
+<header>
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v6M12 15v6M3 12h6M15 12h6"/><circle cx="12" cy="12" r="2.6"/></svg>
+  <div><h1>Set up Chopper</h1><p>Your AI does the work on your PC. You approve what counts. Start with the app.</p></div>
+</header>
+
+<nav aria-label="Parts of the setup">
+  <a class="strip" href="#app"><span><b>1 App</b><small>Needed for everything</small></span><span class="n"></span><span class="ticks" aria-hidden="true"></span></a>
+  <a class="strip ai" href="#ai"><span><b>2 Your AI</b><small>In the app, or your own agent</small></span><span class="n"></span><span class="ticks" aria-hidden="true"></span></a>
+  <a class="strip web" href="#chrome"><span><b>3 Chrome</b><small>Optional: use your logins</small></span><span class="n"></span><span class="ticks" aria-hidden="true"></span></a>
+  <button type="button" class="btn" id="reset" hidden>Clear my ticks</button>
+</nav>
+
+<main>
+<section id="app">
+  <h2>Install the app</h2>
+  <p class="lead">For Windows 11, 64-bit. Chopper does not run on Mac or Linux yet.</p>
+  <div class="seg" role="group" aria-label="How to install" data-seg="how">
+    <button type="button" data-v="exe">Installer</button><button type="button" data-v="src">From the source code</button></div>
+
+  <ol class="steps" data-for="how=exe">
+    <li><input type="checkbox" id="exe1"><div><label class="t" for="exe1">Download the installer</label>
+      <p class="go" data-link="installer"><a class="btn p">Download for Windows</a></p>
+      <p class="soon" data-nolink="installer">The installer is not published yet.</p></div></li>
+    <li><input type="checkbox" id="exe2"><div><label class="t" for="exe2">Run it</label>
+      <p>It installs for your Windows user only and needs no admin rights.</p>
+      <p>Windows may say that the publisher is unknown, because the installer is not signed. If you got the file from the button above, choose <b>More info</b>, then <b>Run anyway</b>.</p></div></li>
+    <li><input type="checkbox" id="exe3"><div><label class="t" for="exe3">Open Chopper from the Start menu</label>
+      <p>The first start downloads about 400 MB, once. That is the part that hides personal details from your AI. If you have no Google Chrome, it also fetches a browser.</p>
+      <p>Chopper then opens as a page in your browser. Closing that page does not end Chopper; <b>Quit</b> at the bottom left does.</p></div></li>
+  </ol>
+
+  <ol class="steps" data-for="how=src">
+    <li><input type="checkbox" id="src1"><div><label class="t" for="src1">Get Python and the code</label>
+      <p>You need <a href="https://www.python.org/downloads/">Python</a> 3.11 or newer; 3.13 is what Chopper is developed on.</p>
+      <div data-link="repo"><p>You also need <a href="https://git-scm.com/downloads">Git</a>. In PowerShell:</p><div class="cmd"><pre id="clone"></pre></div></div>
+      <p class="soon" data-nolink="repo">The code is not published yet.</p></div></li>
+    <li><input type="checkbox" id="src2"><div><label class="t" for="src2">Install it</label>
+      <p>In PowerShell, in the folder you just made. This downloads about 400 MB for hiding personal details, and a browser.</p>
+      <div class="cmd"><pre>cd chopper
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -e . --no-deps
+.\.venv\Scripts\python.exe -m spacy download en_core_web_lg
+.\.venv\Scripts\python.exe -m playwright install chromium</pre></div></div></li>
+    <li><input type="checkbox" id="src3"><div><label class="t" for="src3">Start it</label>
+      <div class="cmd"><pre>.\.venv\Scripts\python.exe -m chopper</pre></div>
+      <p>Chopper opens as a page in your browser.</p></div></li>
+  </ol>
+  <figure><img src="img/app.png" width="1280" height="800" alt="The Chopper app: buttons on the left, a live picture of a web shop in the middle with an Approve button under it, the chat on the right.">
+    <figcaption>The Chopper app. An order is filled in and waits for your Approve. <b>Agents</b> on the left and <b>Browser</b> at the bottom left come up in the next parts.</figcaption></figure>
+</section>
+
+<section id="ai">
+  <h2>Connect your AI</h2>
+  <p class="lead">Chopper has no AI of its own. Chat with one inside the app, or give Chopper to the agent you already use.</p>
+  <div class="seg" role="group" aria-label="Where you use your AI" data-seg="where">
+    <button type="button" data-v="chat">Chat inside Chopper</button><button type="button" data-v="mcp">Use my own agent (MCP)</button></div>
+
+  <ol class="steps" data-for="where=chat">
+    <li><input type="checkbox" id="chat1"><div><label class="t" for="chat1">Install the AI</label>
+      <div class="pick"><label for="chatai">Which one?</label><select id="chatai"></select></div>
+      <p>Skip this if you have it. Otherwise run this in PowerShell:</p>
+      <div class="cmd"><pre id="chatcmd"></pre></div><p id="chatnote"></p></div></li>
+    <li><input type="checkbox" id="chat2"><div><label class="t" for="chat2">Sign in</label><p id="chatsign"></p></div></li>
+    <li><input type="checkbox" id="chat3"><div><label class="t" for="chat3">Send a first message</label>
+      <p>If Chopper was open while you installed the AI, press <b>Quit</b> and open it again. In an empty chat, choose the AI under <b>AI for this chat</b> and send:</p>
+      <div class="cmd"><pre>Open example.com in the browser and tell me the heading.</pre></div>
+      <p>The page appears under <b>Screens</b> and the answer in the chat.</p></div></li>
+  </ol>
+
+  <ol class="steps" data-for="where=mcp">
+    <li><input type="checkbox" id="mcp1"><div><label class="t" for="mcp1">Copy the settings from Chopper</label>
+      <p>In the app, open <b>Agents</b> on the left and click <b>Connect another agent</b>. Choose your agent and copy the text. Chopper has already filled in the right folder.</p></div></li>
+    <li><input type="checkbox" id="mcp2"><div><label class="t" for="mcp2">Paste them into your agent</label>
+      <div class="pick"><label for="mcpai">Which agent?</label><select id="mcpai"></select></div>
+      <p>Put the text into <code id="mcpfile"></code><span id="mcpwhere"></span>. If the file is not there, create it.</p>
+      <p>If it already lists other servers, keep them and add only the <code>chopper</code> part next to them.</p></div></li>
+    <li><input type="checkbox" id="mcp3"><div><label class="t" for="mcp3">Restart the agent and check</label>
+      <p id="mcpcheck"></p><p>Then ask it:</p>
+      <div class="cmd"><pre>Use Chopper to open example.com and tell me the heading.</pre></div></div></li>
+    <li><input type="checkbox" id="mcp4"><div><label class="t" for="mcp4">Keep the Chopper app open</label>
+      <p>Your agent's questions appear there, and only your click there approves anything. A "yes" in the agent's chat does not.</p>
+      <p>An agent connected this way keeps its own tools too. Chopper cannot check what it does with those.</p></div></li>
+  </ol>
+</section>
+
+<section id="chrome">
+  <h2>Add the Chrome extension</h2>
+  <p class="lead">Optional. Without it Chopper uses a separate browser. With it, Chopper works in your own Chrome, in its own orange tab group, with your logins.</p>
+  <ol class="steps">
+    <li><input type="checkbox" id="ext1"><div><label class="t" for="ext1">Know the risks</label>
+      <ul><li>Chopper acts <b>as you</b> on sites where you are logged in. A mistake, or a page that misleads the AI, can affect your real accounts.</li>
+        <li>Sending, buying and deleting wait for your Approve, but Chopper cannot recognise every such button.</li>
+        <li>Chrome will say the extension can read and change data on all websites. Chopper uses this only in its own tabs.</li>
+        <li>Other programs under your Windows account could use the same connection.</li>
+        <li>Some sites forbid automation and may restrict your account.</li></ul></div></li>
+    <li><input type="checkbox" id="ext2"><div><label class="t" for="ext2">Switch it on in the app</label>
+      <p>Click <b>Browser</b> at the bottom left of the Chopper app. Read the risks, tick the box and press <b>Set up the extension</b>.</p></div></li>
+    <li><input type="checkbox" id="ext3"><div><label class="t" for="ext3">Add it to Chrome</label>
+      <p class="go" data-link="store"><a class="btn p">Open the Chrome Web Store</a></p>
+      <div data-nolink="store"><p>The extension is not in the Chrome Web Store yet, so you add it by hand:</p>
+        <ul><li>Open this address in Chrome:</li></ul><div class="cmd"><pre>chrome://extensions</pre></div>
+        <ul><li>Turn on <b>Developer mode</b> at the top right.</li><li>Click <b>Load unpacked</b> and choose the folder that the Chopper app shows.</li></ul></div></div></li>
+    <li><input type="checkbox" id="ext4"><div><label class="t" for="ext4">Check that it is connected</label>
+      <p>The bottom left of the app now says <b>Browser: your Chrome (extension)</b>.</p>
+      <p>To stop Chopper in a tab, press <b>Cancel</b> on Chrome's bar or <b>Stop</b> in the extension's menu.</p></div></li>
+  </ol>
+</section>
+
+<section id="help">
+  <h2>If something does not work</h2>
+  <details><summary>The page says "Open Chopper from Chopper"</summary><p>The app opens only in a browser that Chopper opened itself. Press the button on that page, or open Chopper from the Start menu again.</p></details>
+  <details><summary>I approved something, but my own agent is still waiting</summary><p>If the agent has already ended its turn, type "continue" in its chat. It hears your answer the next time it uses Chopper.</p></details>
+  <details><summary>My agent does not list Chopper</summary><p>Check that the text is in the right file and that the file is still valid: a missing comma between two servers is the usual cause. Then restart the agent completely.</p></details>
+  <details><summary>The extension says it is looking for Chopper</summary><p>Open the Chopper app first, then press <b>Check again</b> in the extension's menu. If you never pressed <b>Set up the extension</b> in the app, do that now.</p></details>
+  <details><summary>Where is my data, and how do I remove Chopper?</summary><p>With the installer, everything is in <code>%LOCALAPPDATA%\Chopper</code> on your PC. Remove Chopper in Windows Settings under Apps. It asks whether to delete that data too. Remove the extension in Chrome.</p></details>
+</section>
+</main>
+
+<footer><p>Chopper is open source under the Apache License 2.0.<span data-link="repo"> <a>Code and help</a> · <a data-path="/blob/main/PRIVACY.md">Privacy</a></span> Your ticks are kept only in this browser.</p></footer>
+</div>
+
+<script src="links.js"></script>
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const store={get(k){try{return localStorage.getItem('chopper-setup-'+k);}catch(e){return null;}},set(k,v){try{v==null?localStorage.removeItem('chopper-setup-'+k):localStorage.setItem('chopper-setup-'+k,v);}catch(e){}}};
+
+for(const [k,url] of Object.entries(LINKS)){
+  $$('[data-link='+k+']').forEach(e=>{e.hidden=!url;e.querySelectorAll('a:not([href])').forEach(a=>{a.href=url+(a.dataset.path||'');});});
+  $$('[data-nolink='+k+']').forEach(e=>{e.hidden=!!url;});}
+$('#clone').textContent='git clone '+LINKS.repo+' chopper-app\ncd chopper-app';
+
+// Same commands and places as chopper/src/chopper/agent/catalog.py and connect.py
+const own='Restart Chopper. Your first message says that you need to sign in: press Sign in and use the AI\'s own page.';
+const CHAT={
+  'Claude Code':['irm https://claude.ai/install.ps1 | iex','This is the one Chopper has been tested with.','Run claude in PowerShell once and sign in there.'],
+  'OpenAI Codex':['npm install -g @agentclientprotocol/codex-acp','Needs Node.js. Uses your ChatGPT plan. Not tested with the real program yet.',own],
+  'Google Gemini':['npm install -g @google/gemini-cli','Needs Node.js. For paid Google plans and API users. Not tested with the real program yet.',own],
+  'Kiro':["irm 'https://cli.kiro.dev/install.ps1' | iex",'Uses your Kiro credits. Not tested with the real program yet.',own]};
+const slash='Type /mcp in the agent: chopper should be in the list.';
+const MCP={
+  'Claude Code':['.mcp.json'," in your project's folder",slash+' It may first ask whether you trust the server.'],
+  'OpenAI Codex':['%USERPROFILE%\\.codex\\config.toml','',slash],
+  'Gemini CLI':['%USERPROFILE%\\.gemini\\settings.json','',slash],
+  'Cursor':['%USERPROFILE%\\.cursor\\mcp.json','','Open the MCP page in Cursor\'s settings: chopper should be in the list.'],
+  'VS Code':['.vscode\\mcp.json'," in your project's folder",'Run "MCP: List Servers" from the command palette: chopper should be in the list.'],
+  'Kiro':['%USERPROFILE%\\.kiro\\settings\\mcp.json','','Look at the MCP servers in Kiro\'s side panel: chopper should be in the list.'],
+  'Another agent':['its MCP settings file','','Look at the agent\'s list of MCP servers: chopper should be there. It must be able to start a server on this PC (stdio).']};
+function picker(id,list,show){const s=$(id);s.append(...Object.keys(list).map(n=>new Option(n)));const was=store.get(s.id);if(was in list)s.value=was;
+  s.onchange=()=>{store.set(s.id,s.value);show(...list[s.value]);};show(...list[s.value]);}
+picker('#chatai',CHAT,(cmd,note,sign)=>{$('#chatcmd').textContent=cmd;$('#chatnote').textContent=note;$('#chatsign').textContent=sign;});
+picker('#mcpai',MCP,(file,where,check)=>{$('#mcpfile').textContent=file;$('#mcpwhere').textContent=where;$('#mcpcheck').textContent=check;});
+
+$$('.cmd').forEach(c=>{const b=document.createElement('button'),pre=c.querySelector('pre');b.type='button';b.className='btn';b.textContent='Copy';b.setAttribute('aria-live','polite');
+  b.onclick=async()=>{try{await navigator.clipboard.writeText(pre.textContent);b.textContent='Copied';}
+    catch(e){getSelection().selectAllChildren(pre);b.textContent='Ctrl+C';}
+    setTimeout(()=>{b.textContent='Copy';},1800);};c.append(b);});
+
+const boxes=$$('.steps input');
+function count(){
+  $$('.strip').forEach(s=>{const all=[...$(s.hash).querySelectorAll('.steps:not([hidden]) input')],n=all.filter(b=>b.checked).length;
+    s.querySelector('.n').textContent=n+'/'+all.length;s.classList.toggle('done',n===all.length);
+    s.querySelector('.ticks').replaceChildren(...all.map(b=>{const i=document.createElement('i');i.className=b.checked?'on':'';return i;}));});
+  $('#reset').hidden=!boxes.some(b=>b.checked);}
+boxes.forEach(b=>{b.checked=store.get(b.id)==='1';b.onchange=()=>{store.set(b.id,b.checked?'1':null);count();};});
+$('#reset').onclick=()=>{boxes.forEach(b=>{b.checked=false;store.set(b.id,null);});count();$('.strip').focus();};
+
+$$('.seg').forEach(g=>{const k=g.dataset.seg,bs=[...g.children];
+  const pick=v=>{store.set(k,v);bs.forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===v));$$('[data-for^="'+k+'="]').forEach(e=>{e.hidden=e.dataset.for!==k+'='+v;});count();};
+  bs.forEach(b=>{b.onclick=()=>pick(b.dataset.v);});const was=store.get(k);pick(bs.some(b=>b.dataset.v===was)?was:bs[0].dataset.v);});
+
+const seen=new IntersectionObserver(es=>es.forEach(e=>{const s=$('.strip[href="#'+e.target.id+'"]');
+  if(e.isIntersecting)s.setAttribute('aria-current','true');else s.removeAttribute('aria-current');}),{rootMargin:'-30% 0px -69% 0px'});
+$$('.strip').forEach(s=>seen.observe($(s.hash)));
+</script>
+</body></html>

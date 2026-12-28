@@ -1,0 +1,1362 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chopper</title>
+<style>
+@font-face{font-family:"IBM Plex Sans";font-weight:100 700;font-display:swap;src:url(/fonts/ibm-plex-sans-latin.woff2) format("woff2");
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"IBM Plex Sans";font-weight:100 700;font-display:swap;src:url(/fonts/ibm-plex-sans-latin-ext.woff2) format("woff2");
+  unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"IBM Plex Mono";font-weight:400;font-display:swap;src:url(/fonts/ibm-plex-mono-400-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+2000-206F,U+2190-21FF}
+@font-face{font-family:"IBM Plex Mono";font-weight:500;font-display:swap;src:url(/fonts/ibm-plex-mono-500-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+2000-206F,U+2190-21FF}
+@font-face{font-family:"IBM Plex Mono";font-weight:600 700;font-display:swap;src:url(/fonts/ibm-plex-mono-600-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+2000-206F,U+2190-21FF}
+@font-face{font-family:"IBM Plex Mono";font-weight:400;font-display:swap;src:url(/fonts/ibm-plex-mono-400-latin-ext.woff2) format("woff2");unicode-range:U+0100-02FF,U+20A0-20C4}
+@font-face{font-family:"IBM Plex Mono";font-weight:500;font-display:swap;src:url(/fonts/ibm-plex-mono-500-latin-ext.woff2) format("woff2");unicode-range:U+0100-02FF,U+20A0-20C4}
+@font-face{font-family:"IBM Plex Mono";font-weight:600 700;font-display:swap;src:url(/fonts/ibm-plex-mono-600-latin-ext.woff2) format("woff2");unicode-range:U+0100-02FF,U+20A0-20C4}
+:root{color-scheme:dark;
+  --bg:#0b1320;--p0:#08101b;--p1:#0f1a2a;--p2:#152338;--p3:#1b2c45;--line:#1f3048;--line2:#2a3f5d;
+  --fg:#e6edf5;--fg2:#a3b2c6;--fg3:#7d90a9;--org:#ff7a1a;--org-ink:#1a0d00;
+  --ok:#7fd1a4;--bad:#ff8a7a;--warn:#ffb224;--run:#7ab8ff;
+  --paper:#e9e2cf;--paper-web:#d4e3f1;--paper-need:#ffdfb0;--paper-done:#cfd6cf;--paper-fail:#f4c9c2;--paper-agent:#dcd6f0;
+  --ink:#1b1a16;--ink2:#56524a;--ink3:#625e55;
+  --mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;--ui:"IBM Plex Sans","Segoe UI",system-ui,sans-serif}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;font:13px/1.45 var(--ui);background:var(--bg);color:var(--fg);overflow:hidden;
+  display:grid;grid-template-columns:68px 340px minmax(0,1fr) 360px;grid-template-rows:minmax(0,1fr) 26px}
+@media (max-width:1400px){body{grid-template-columns:68px 300px minmax(0,1fr) 320px}}
+@media (max-width:1150px){body{grid-template-columns:68px 270px minmax(0,1fr) 290px}}
+@media (max-width:1000px){  /* half a screen: the chat goes under the screens */
+  body{grid-template-columns:68px 270px minmax(0,1fr);grid-template-rows:minmax(0,1.1fr) minmax(0,1fr) 26px}
+  body>.rail,body>.side{grid-row:1/3}body>.stage-col{grid-column:3}body>#chat{grid-column:3;grid-row:2;border-left:0;border-top:1px solid var(--line)}}
+::selection{background:rgba(255,122,26,.35)}
+*{scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:2px solid var(--org);outline-offset:2px}
+.cover{position:fixed;inset:0;z-index:50;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:24px}
+.cover p{margin:0;max-width:52ch;color:var(--fg2)}.cover progress{width:320px;accent-color:var(--org)}
+.btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px;border-radius:5px;border:1px solid var(--line2);
+  background:var(--p2);color:var(--fg);font-size:12.5px;white-space:nowrap}
+.btn:hover:not(:disabled){background:var(--p3)}
+.btn.p{background:var(--org);border-color:var(--org);color:var(--org-ink);font-weight:600}
+.btn.p:hover:not(:disabled){background:#ff8c3a;color:var(--org-ink)}
+.btn.q{background:none;border-color:transparent;color:var(--fg2)}
+.btn.q:hover:not(:disabled){background:var(--p2);color:var(--fg)}
+.btn.icon{width:28px;padding:0;justify-content:center}
+input,textarea,select{font:inherit;color:var(--fg);background:var(--p0);border:1px solid var(--line2);border-radius:6px;padding:6px 9px}
+input::placeholder,textarea::placeholder{color:var(--fg3)}
+.empty{color:var(--fg2);margin:0;padding:24px 18px;text-align:center}
+.sr{position:absolute;left:-9999px}
+
+/* rail */
+.rail{grid-row:1;background:var(--p0);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:10px 0 8px;gap:3px}
+.logo{width:42px;height:42px;border-radius:10px;background:var(--org);color:var(--org-ink);display:grid;place-items:center;margin-bottom:12px}
+.logo svg{width:28px;height:28px;stroke-width:1.9}
+.logo.spin svg{animation:spin 2.4s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.rail .nav{width:58px;padding:7px 0 6px;border-radius:8px;display:flex;flex-direction:column;align-items:center;gap:3px;color:var(--fg3);font-size:12px;font-weight:500;position:relative}
+.rail .nav svg{width:20px;height:20px}
+.rail .nav:hover{color:var(--fg)}
+.rail .nav[aria-pressed=true]{background:var(--p2);color:var(--fg)}
+.rail .nav b{position:absolute;top:3px;right:9px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--org);color:var(--org-ink);font-size:11px;line-height:16px;text-align:center}
+.rail .nav b.blue{background:var(--run);color:#06121f}
+.rail .nav b[hidden]{display:none}
+.rail .gap{flex:1}
+
+/* side panel */
+.side{grid-row:1;background:var(--p1);border-right:1px solid var(--line);min-width:0;min-height:0;display:flex;flex-direction:column}
+.view{display:flex;flex-direction:column;min-height:0;flex:1}
+.view[hidden]{display:none}
+.vh{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 9px;padding:14px 16px 10px;flex:none}
+.vh h2{margin:0;font-size:16px;font-weight:600;white-space:nowrap}
+.vh .sub{font:12px var(--mono);color:var(--fg2)}
+.vh .act{margin-left:auto;align-self:center}
+.vb{overflow-y:auto;min-height:0;flex:1;padding-bottom:12px}
+.bay{display:flex;justify-content:space-between;padding:10px 16px 3px;font:600 12px var(--mono);letter-spacing:.07em;color:var(--fg3);text-transform:uppercase}
+
+/* run strips */
+.run{margin:5px 12px;background:var(--paper);color:var(--ink);border-radius:3px;box-shadow:0 1px 0 rgba(0,0,0,.45);cursor:pointer}
+.run.web{background:var(--paper-web)}.run.s-waiting{background:var(--paper-need)}
+.run.s-completed{background:var(--paper-done)}.run.s-failed{background:var(--paper-fail)}.run.s-cancelled{background:var(--paper-done);opacity:.8}
+.run.open{outline:2px solid var(--org);outline-offset:2px}
+.run .top{display:grid;grid-template-columns:minmax(0,1fr) 62px 66px}
+.run .c1{padding:7px 10px 5px;min-width:0}
+.run .name{display:block;font:700 14.5px var(--mono);text-transform:uppercase;letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.run .meta{display:block;font-size:12px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.run .col{padding:7px 8px 5px;border-left:1px solid rgba(0,0,0,.16);display:flex;flex-direction:column;justify-content:space-between;font-family:var(--mono)}
+.run .col.r{text-align:right}
+.run .lbl{font-size:11px;color:var(--ink3);text-transform:uppercase;letter-spacing:.06em}
+.run .big{font-weight:700;font-size:14px}
+.run .ai.some{color:#9a3c00}
+.ticks{display:flex;flex-wrap:wrap;gap:2px;padding:0 10px 7px}
+.tick{width:12px;height:5px;border-radius:1px;background:rgba(27,26,22,.18)}
+.tick.passed{background:#2f8a57}.tick.failed{background:#c8402c}.tick.uncertain{background:#d98e04}.tick.skipped{background:rgba(27,26,22,.4)}
+.tick.now{background:var(--org);animation:pulse 1s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.tick.now,.logo.spin svg{animation:none}}
+.steps{margin:0;padding:6px 10px 8px;list-style:none;font:12px var(--mono);color:var(--ink2);border-top:1px solid rgba(0,0,0,.14)}
+.steps li{display:flex;gap:8px;padding:1px 0}.steps .ms{margin-left:auto}
+.steps li.failed{color:#a3311f;font-weight:600}
+.run .fix{margin:0 10px 9px;height:26px;padding:0 10px;border-radius:4px;background:var(--ink);color:var(--paper);font-size:12px;font-weight:600}
+
+/* vault */
+.vnote{margin:10px 16px;color:var(--fg2);font-size:12.5px}.vnote code{font-family:var(--mono);color:var(--fg)}
+#vaultform{display:flex;flex-direction:column;gap:7px;padding:0 16px 12px}
+#vaultform label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--fg2)}
+#vaultform .row{display:flex;gap:8px;align-items:center}#vaultmsg{font-size:12px;color:var(--fg2)}
+.vitem{display:flex;align-items:center;gap:8px;padding:8px 16px;border-top:1px solid var(--line)}
+.vitem div{flex:1;min-width:0}.vitem b{display:block;font-weight:600;font-size:13px}
+.vitem code{font:12px var(--mono);color:var(--fg2)}.vitem .cat{font-size:12px;color:var(--fg3);margin-left:6px}
+/* chops, agents, teach, tasks, packs views */
+.pack{padding:10px 16px;border-top:1px solid var(--line)}
+.pack .name{display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px}
+.pack .name .flow{font:500 11px var(--mono);color:var(--ok);border:1px solid rgba(127,209,164,.45);border-radius:8px;padding:0 6px}
+.pack p{margin:3px 0 0;color:var(--fg2);font-size:12.5px}
+.pack .src{font-family:var(--mono);font-size:12px;color:var(--fg3)}
+.pack .use{margin-top:8px}
+.pack form{display:flex;flex-direction:column;gap:7px;margin-top:9px}
+.pack label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--fg2)}
+.pack label b{color:var(--fg);font-weight:600}.pack label i{color:var(--warn);font-style:normal}
+.pack form .row{display:flex;gap:6px;align-items:center}.pack form .note{font-size:12px;color:var(--fg2)}
+.chop{padding:9px 16px;border-top:1px solid var(--line)}
+.chop .name{font:600 13.5px var(--mono)}
+.tree{display:flex;flex-direction:column;gap:3px;margin-top:6px}
+.ver{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--fg2)}
+.ver b{font:600 12px var(--mono);color:var(--fg);min-width:26px}
+.ver .st{font-size:12px;padding:0 6px;border-radius:8px;border:1px solid var(--line2)}
+.ver.verified .st{color:var(--ok);border-color:rgba(127,209,164,.45)}.ver.draft .st{color:var(--warn);border-color:rgba(255,178,36,.45)}
+.ver.retired{opacity:.6}.ver.retired b{text-decoration:line-through}
+.agent{border-top:1px solid var(--line);padding:7px 16px}
+.agent summary{cursor:pointer;display:flex;gap:8px;align-items:center;list-style:none}
+.agent summary::-webkit-details-marker{display:none}
+.agent summary b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.agent .st{font:12px var(--mono);padding:1px 7px;border-radius:9px;background:var(--p2);color:var(--fg2);white-space:nowrap}
+.agent .st.running{background:rgba(122,184,255,.14);color:var(--run)}.agent .st.queued{color:var(--fg2)}
+.agent .st.waiting_user{background:rgba(255,178,36,.14);color:var(--warn)}.agent .st.done{color:var(--ok)}
+.agent .st.failed,.agent .st.stopped{color:var(--bad)}
+.agent summary .btn{margin-left:auto;height:24px}
+.agent .step{color:var(--fg2);font:12px var(--mono);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin-top:2px}
+.agent ol{margin:6px 0 4px 18px;padding:0;color:var(--fg2);font:12px var(--mono)}
+.agent .res{white-space:pre-wrap;margin:6px 0 2px;color:var(--fg2)}
+#teachbody{padding:0 16px;font-size:13px}
+#teachbody form{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+#teachbody input:not([type=checkbox]){flex:1;min-width:0}
+#teachbody ol{margin:8px 0;padding-left:22px;font-family:var(--mono);font-size:12px}#teachbody li{margin:3px 0}
+#teachbody .unsure{color:var(--warn)}#teachbody .p{display:flex;gap:6px;align-items:center;margin:3px 0 5px;font-family:var(--ui)}
+#teachbody .p input:not([type=checkbox]){width:130px;flex:none}
+#teachbody .note{color:var(--fg2);margin:6px 0}
+#teachbody .btns{display:flex;gap:6px;margin:8px 0}
+.dirs{color:var(--fg2);font-size:12.5px;margin:6px 0 2px;white-space:pre-wrap}.dirform{margin:6px 0}.dirform textarea{width:100%;margin-bottom:6px}.dirform .btn{margin-right:6px}
+#teachstate{color:var(--org);font:12px var(--mono)}
+.onscreen{display:flex;align-items:center;gap:8px;padding:6px 16px;border-top:1px solid var(--line);color:var(--fg2)}
+.onscreen span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* tasks (under a screen, in the Tasks view) */
+.task{padding:9px 12px;border-top:1px solid rgba(255,178,36,.25)}
+.task:first-child{border-top:0}
+.task p{margin:0 0 7px}.task .what{color:var(--fg2);font-size:12px;font-family:var(--mono);overflow-wrap:anywhere;margin-bottom:3px}.task .what:not(:has(+.what)){margin-bottom:9px}
+.task .row{display:flex;flex-wrap:wrap;gap:6px}
+.task .st{color:var(--fg2);font-size:12px;margin:6px 0 0}.task .st:empty{display:none}
+.task.lapsed .st{color:var(--fg);font-size:13px;margin:0 0 7px}
+.task textarea{width:100%;margin-bottom:6px}
+.task input[type=file]{margin-bottom:6px;max-width:100%}
+.batch label{display:flex;gap:8px;align-items:center;margin:3px 0;font-family:var(--mono);font-size:12px}
+#untold .task{margin:6px 12px;border:1px solid var(--line2);border-radius:6px}
+#otherlist .task{margin:6px 12px;border:1px solid rgba(255,178,36,.4);border-radius:6px;background:rgba(255,178,36,.06)}
+
+/* stage */
+.stage-col{grid-row:1;display:grid;grid-template-rows:50px minmax(0,1fr) auto;grid-template-columns:minmax(0,1fr);min-width:0;min-height:0;background:#060b13}
+.sthd{display:flex;align-items:center;gap:12px;padding:0 14px 0 18px;border-bottom:1px solid var(--line);background:var(--bg);min-width:0}
+.sthd h1{margin:0;font-size:15px;font-weight:600;white-space:nowrap}
+.sthd h1 span{color:var(--fg2);font-weight:400}
+.seg{display:flex;border:1px solid var(--line2);border-radius:6px;overflow:hidden;margin-left:auto;flex:none}
+.seg button{display:flex;align-items:center;gap:6px;padding:0 11px;height:28px;font-size:12.5px;color:var(--fg2)}
+.seg button[aria-pressed=true]{background:var(--p2);color:var(--fg)}
+.seg button+button{border-left:1px solid var(--line2)}
+#demobar{display:none;gap:8px;align-items:center}#demobar.on{display:flex}
+#chaos[aria-pressed=true]{border-color:var(--bad);color:var(--bad)}
+#grid{display:grid;gap:12px;padding:12px;min-height:0;min-width:0;
+  grid-template-columns:repeat(var(--cols,1),minmax(0,1fr));grid-template-rows:repeat(var(--rows,1),minmax(0,1fr))}
+#grid.stage{grid-template-rows:minmax(0,1fr) 150px}
+#grid>.empty{grid-column:1/-1;align-self:center;justify-self:center;max-width:420px;padding:0}
+.empty-big{display:flex;flex-direction:column;align-items:center;gap:10px;color:var(--fg2)}
+.empty-big svg{width:44px;height:44px;color:var(--line2);stroke-width:1.4}
+.empty-big strong{color:var(--fg);font-size:16px;font-weight:600}
+.empty-big .row{display:flex;gap:8px;margin-top:6px}
+.card{display:grid;grid-template-rows:auto minmax(0,1fr) auto;grid-template-columns:minmax(0,1fr);background:#0a121e;border:1px solid var(--line);border-radius:4px;overflow:hidden;min-height:0;min-width:0}
+.card.hidden,.card.gone{display:none}
+.card.main{grid-column:1/-1;grid-row:1}.card.thumb{grid-row:2}
+.card.linked{outline:2px solid var(--org);outline-offset:2px}
+.card.needs{outline:2px solid var(--warn);outline-offset:2px}
+.card.main.needs{outline-color:var(--warn)}
+.bar{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:stretch;background:var(--paper);color:var(--ink);min-height:44px}
+.card.k-browser .bar{background:var(--paper-web)}.card.fin .bar{background:var(--paper-done)}.card.needs .bar{background:var(--paper-need)}
+.bar .c1{padding:5px 10px;display:flex;flex-direction:column;justify-content:center;min-width:0}
+.bar b{font:700 13.5px var(--mono);text-transform:uppercase;letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar .rl{align-self:flex-start;max-width:100%;font:600 12px var(--mono);color:#9a3c00;text-transform:uppercase;letter-spacing:.03em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0;text-decoration:underline;text-underline-offset:2px}
+.bar .rl:hover{color:var(--ink)}
+.card.thumb .bar .rl{display:none}
+.run .show{margin:0 0 9px 10px;height:26px;padding:0 10px;border-radius:4px;border:1px solid rgba(0,0,0,.3);color:var(--ink);font-size:12px;font-weight:600}
+.run .show:hover{background:rgba(0,0,0,.08)}
+.bar .wins{font-size:12px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar .col{padding:5px 10px;border-left:1px solid rgba(0,0,0,.16);display:flex;flex-direction:column;justify-content:center;text-align:right;font-family:var(--mono)}
+.bar .kind{font-size:11px;color:var(--ink3);text-transform:uppercase;letter-spacing:.06em}
+.bar .live{font-weight:700;font-size:12.5px;display:flex;align-items:center;gap:5px;justify-content:flex-end;white-space:nowrap}
+.dot{width:7px;height:7px;border-radius:50%;background:rgba(27,26,22,.35);flex:none}
+.dot.live{background:#2f8a57}
+.bar .tools{display:flex;align-items:center;gap:2px;padding:0 6px;border-left:1px solid rgba(0,0,0,.16)}
+.bar .tools button{width:26px;height:26px;border-radius:4px;display:grid;place-items:center;color:var(--ink2)}
+.bar .tools button:hover{background:rgba(0,0,0,.08);color:var(--ink)}
+.card.thumb .bar{min-height:30px}.card.thumb .bar .wins,.card.thumb .bar .col{display:none}
+.card.thumb .bar b{font-size:12px}.card.thumb .bar .c1{padding:3px 8px}
+.screen{display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);place-items:center;padding:8px;min-height:0;overflow:hidden;cursor:zoom-in;background:#060b13}
+.card.main .screen{cursor:zoom-out}
+.screen{position:relative}
+.screen img{width:100%;height:100%;object-fit:contain;display:block;grid-area:1/1}
+.screen .wait{grid-area:1/1;display:flex;align-items:center;gap:9px;color:var(--fg2);font-size:13px;text-align:center}
+.screen .wait.over{align-self:end;z-index:1;margin-bottom:8px;padding:5px 11px;border-radius:6px;background:rgba(8,16,27,.88);border:1px solid var(--line2);font-size:12px}
+.screen img:not([src]),.screen img[src=""]{visibility:hidden}
+.card .tasks{background:#1d1408;border-top:1px solid rgba(255,178,36,.5);max-height:240px;overflow:auto}
+.card .tasks[hidden]{display:none}
+.card .tasks summary{padding:6px 12px;cursor:pointer;color:var(--warn);font-weight:600;font-size:12.5px}
+.card.thumb .tasks{display:none}
+
+/* terminal */
+#term{border-top:1px solid var(--line);background:var(--p0);display:flex;flex-direction:column;height:240px}
+#term[hidden]{display:none}
+#term .th{display:flex;align-items:center;gap:10px;padding:6px 10px 6px 16px;border-bottom:1px solid var(--line);font-size:12.5px;font-weight:600}
+#term .th span{color:var(--fg2);font-weight:400;font-family:var(--mono);font-size:12px}
+#term .th .btn{margin-left:auto}
+#termlog{margin:0;padding:8px 16px;overflow:auto;flex:1;font:12px/1.55 var(--mono);white-space:pre-wrap;word-break:break-word}
+.cmd{color:var(--run)}.cmd .p{color:var(--ok)}.cmd.blocked{color:var(--warn)}
+.out{color:var(--fg)}.out .err{color:var(--bad)}.code{color:var(--fg3)}
+
+/* chat */
+#chat{grid-row:1;background:var(--p1);border-left:1px solid var(--line);display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;min-width:0;min-height:0}
+.ch{display:flex;align-items:center;gap:8px;padding:12px 14px 4px}
+.ch h2{margin:0;font-size:14px;font-weight:600}
+#agentusage,#agentstate{white-space:nowrap}
+#agentusage{font:12px var(--mono);color:var(--fg3)}#agentusage.warn{color:var(--warn)}
+#agentstate{margin-left:auto;font:12px var(--mono);color:var(--fg2)}
+#agentstate.busy{color:var(--run)}
+#chattabs{display:flex;gap:2px;padding:6px 10px 0;border-bottom:1px solid var(--line);align-items:flex-end;min-width:0}
+#chattabs .tab{display:flex;align-items:center;gap:2px;border-radius:6px 6px 0 0;padding:0 2px 0 10px;height:30px;font-size:12.5px;min-width:0;max-width:150px;color:var(--fg2)}
+#chattabs .tab.on{flex-shrink:0;background:var(--bg);color:var(--fg);box-shadow:inset 0 2px 0 var(--org)}
+#chattabs .tab .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+#chattabs .tab.on .t{font-weight:600}
+#chattabs .tab .x{width:24px;height:24px;border-radius:4px;display:grid;place-items:center;color:var(--fg3);flex:none}
+#chattabs .tab .x:hover{background:var(--p2);color:var(--fg)}
+#chattabs .tab .x svg{width:12px;height:12px}
+#chattabs .tab.busy .t::before{content:"";display:inline-block;width:6px;height:6px;border-radius:3px;background:var(--run);margin-right:6px;vertical-align:1px}
+#chattabs>button{margin:0 0 4px auto;width:26px;height:26px;border-radius:5px;display:grid;place-items:center;color:var(--fg2);flex:none}
+#chattabs>button:hover:not(:disabled){background:var(--p2);color:var(--fg)}
+#chatlog{overflow-y:auto;overscroll-behavior:contain;padding:14px;display:flex;flex-direction:column;gap:9px;font-size:13.5px;background:var(--bg);min-height:0}
+#chatlog>.empty{margin:auto 0;padding:0 10px}
+#chatlog .ai{display:grid;grid-template-columns:max(96px,7.6em) minmax(0,1fr);text-align:left;align-items:center;gap:8px;margin:12px 0 6px;font-size:12.5px;color:var(--fg2)}#chatlog .ai select{min-width:0}
+#chatlog .empty code{font:12px var(--mono);word-break:break-all}.msg.error .btn{margin-top:8px}
+.msg{white-space:pre-wrap;word-break:break-word;max-width:92%}
+.msg.notice{align-self:flex-start;color:var(--warn);font-size:12px}
+.msg.user{align-self:flex-end;background:var(--p2);padding:8px 12px;border-radius:10px 10px 2px 10px}
+.msg.text{align-self:flex-start}
+.msg.md{white-space:normal;min-width:0}
+.msg.md>:first-child{margin-top:0}.msg.md>:last-child{margin-bottom:0}
+.msg.md p,.msg.md ul,.msg.md ol{margin:5px 0}.msg.md ul,.msg.md ol{padding-left:20px}
+.msg.md h1,.msg.md h2,.msg.md h3{font-size:14px;margin:9px 0 4px}
+.msg.md code{font:12px var(--mono);background:var(--p0);border-radius:4px;padding:1px 4px}
+.msg.md pre{overflow-x:auto;background:var(--p0);border-radius:6px;padding:8px;margin:6px 0}.msg.md pre code{padding:0}
+.msg.md table{display:block;overflow-x:auto;max-width:100%;border-collapse:collapse;margin:6px 0;font-size:12.5px}
+.msg.md th,.msg.md td{border:1px solid var(--line2);padding:4px 8px;text-align:left;vertical-align:top;white-space:nowrap}
+.msg.md th{background:var(--p2)}
+.msg.md a{color:var(--run);text-underline-offset:2px}
+.msg.tool{align-self:flex-start;font:12px var(--mono);color:var(--fg2);display:flex;align-items:center;gap:7px}
+.msg.tool svg{width:13px;height:13px}
+.msg.tool .r{margin-left:2px;font-weight:600}.msg.tool .r.ok{color:var(--ok)}.msg.tool .r.bad{color:var(--bad)}
+.msg.done{align-self:center;font:12px var(--mono);color:var(--fg3)}.msg.error{color:var(--bad)}
+#chatform{margin:10px;border:1px solid var(--line2);border-radius:9px;background:var(--p0);padding:8px 8px 8px 11px;display:flex;flex-direction:column;gap:6px}
+#chatform:focus-within{border-color:var(--org)}
+#chatin{resize:none;border:0;background:none;padding:2px 0;min-height:40px;max-height:160px;font-size:13.5px;outline:none}
+#chatform .row{display:flex;align-items:center;gap:6px}
+#chatform .hint{font-size:12px;color:var(--fg3);margin-right:auto}
+
+/* status bar */
+.status{grid-column:1/-1;display:flex;align-items:center;gap:2px;padding:0 6px;background:var(--p0);border-top:1px solid var(--line);font:12px var(--mono);color:var(--fg2);position:relative;min-width:0}
+.status>*{display:flex;align-items:center;gap:6px;height:24px;padding:0 8px;border-radius:4px;white-space:nowrap}
+.status button:hover{background:var(--p2);color:var(--fg)}
+.status svg.i{width:13px;height:13px}
+.status .warn{color:var(--org)}
+.status .sp{flex:1;padding:0}
+.status #aicalls{color:var(--ok);font-weight:600}
+#taskcount.on{background:rgba(255,178,36,.16);color:var(--warn)}
+#chromepop{position:absolute;bottom:30px;left:6px;width:380px;padding:12px 14px;background:var(--p2);border:1px solid var(--line2);border-radius:8px;
+  box-shadow:0 10px 30px rgba(0,0,0,.5);font:12.5px/1.5 var(--ui);color:var(--fg);white-space:normal;display:block;height:auto;z-index:5}
+#chromepop[hidden]{display:none}
+#chromepop{max-height:calc(100vh - 60px);overflow:auto}#chromepop h3{margin:0 0 6px;font-size:13px}
+#chromepop section:not([hidden])~section{border-top:1px solid var(--line2);margin-top:12px;padding-top:12px}
+#chromepop ul,#chromepop ol{margin:0 0 10px;padding-left:18px}#chromepop li{margin-bottom:5px}#chromepop code{font:12px var(--mono);overflow-wrap:anywhere}
+#chromepop .risk{display:flex;gap:8px;align-items:center;margin:0 0 10px}#chromemode.on{color:var(--ok)}
+#chromepop p{margin:0 0 8px}#chromepop .row{display:flex;gap:6px;flex-wrap:wrap}
+#signinnote{color:var(--fg2)}
+
+.spinner{display:inline-block;width:12px;height:12px;border-radius:50%;border:2px solid rgba(255,255,255,.22);border-top-color:var(--org);animation:spin .8s linear infinite;flex:none}
+.task .st.wait{display:flex;align-items:center;gap:8px;color:var(--fg);min-height:28px;margin:0}
+#offline{position:fixed;top:0;left:50%;transform:translateX(-50%);z-index:7;display:flex;align-items:center;gap:8px;padding:7px 14px;border-radius:0 0 8px 8px;background:#3a1a16;border:1px solid var(--bad);border-top:0;color:var(--fg);font-size:12.5px}
+
+/* questions: one at a time, over the page */
+dialog.ask{background:var(--p1);color:var(--fg);border:1px solid var(--line2);border-radius:8px;padding:18px 20px;width:min(480px,calc(100vw - 40px));
+  max-height:min(620px,calc(100vh - 60px));box-shadow:0 18px 50px rgba(0,0,0,.6)}
+dialog.ask:focus{outline:none}
+dialog.ask::backdrop{background:rgba(4,8,14,.66)}
+dialog.ask h2{font-size:16px;font-weight:600;margin:0 0 8px}
+dialog.ask p{margin:0 0 10px;color:var(--fg2);line-height:1.45;overflow-wrap:anywhere}
+dialog.ask label{display:block;margin:0 0 4px;font-size:12.5px;color:var(--fg2)}
+dialog.ask input{width:100%;margin:0 0 12px}
+dialog.ask .row{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:14px}
+dialog.ask select{width:100%;margin:0 0 12px}
+dialog.ask pre{margin:0 0 10px;padding:10px;max-height:240px;overflow:auto;background:var(--p0);border:1px solid var(--line);border-radius:6px;font:12px/1.5 var(--mono);color:var(--fg)}
+dialog.ask code{font:12px var(--mono);color:var(--fg)}
+dialog.ask summary{cursor:pointer;color:var(--fg2)}
+dialog.ask ol,dialog.ask ul{margin:8px 0 0;padding:0 0 0 24px;max-height:220px;overflow:auto;color:var(--fg2);font-size:12.5px;line-height:1.5;overflow-wrap:anywhere}
+dialog.ask ul{list-style:none;padding:0;font-size:13px}
+dialog.ask li.win{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 0;border-top:1px solid var(--line)}
+dialog.ask li.win span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg)}
+/* toasts */
+#toasts{position:fixed;left:76px;bottom:36px;display:flex;flex-direction:column-reverse;gap:8px;z-index:6;width:min(310px,calc(100vw - 100px))}
+.toast{background:var(--p2);border:1px solid rgba(255,178,36,.55);border-radius:8px;padding:11px 12px;box-shadow:0 10px 30px rgba(0,0,0,.5);
+  animation:tin .25s cubic-bezier(.2,.8,.2,1)}
+@keyframes tin{from{opacity:0;transform:translateY(8px)}}
+@media (prefers-reduced-motion:reduce){.toast{animation:none}.spinner{animation-duration:3s}}
+.toast.good{border-color:var(--ok)}.toast.good .h svg{color:var(--ok)}
+.toast.bad{border-color:var(--bad)}.toast.bad .h svg{color:var(--bad)}
+.toast .h{display:flex;gap:8px;align-items:flex-start}.toast .h svg{color:var(--warn);margin-top:1px}
+.toast .h div{flex:1}.toast b{font-weight:600}
+.toast p{margin:3px 0 0;color:var(--fg2);font-size:12.5px}
+.toast .row{display:flex;justify-content:flex-end;gap:6px;margin-top:9px}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-rotor" viewBox="0 0 32 32"><circle cx="16" cy="16" r="3.2"/><path d="M16 12.8V2.5M16 19.2v10.3M12.8 16H2.5M19.2 16h10.3" stroke-width="2.2"/></symbol>
+  <symbol id="i-board" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="4" rx="1"/><rect x="4" y="10" width="16" height="4" rx="1"/><rect x="4" y="16" width="16" height="4" rx="1"/></symbol>
+  <symbol id="i-chops" viewBox="0 0 24 24"><path d="M6 3v12M6 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9c0 5-12 3-12 6"/></symbol>
+  <symbol id="i-agents" viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-tasks" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></symbol>
+  <symbol id="i-teach" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-packs" viewBox="0 0 24 24"><path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="i-term" viewBox="0 0 24 24"><path d="M5 7l5 5-5 5M12 18h7"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9M7 6.5a8 8 0 1 0 10 0"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></symbol>
+  <symbol id="i-focus" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="11" rx="1"/><path d="M4 19h4M10 19h4M16 19h4"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></symbol>
+  <symbol id="i-tool" viewBox="0 0 24 24"><path d="M14.5 6.5a4 4 0 0 0 5 5L12 19a2.1 2.1 0 0 1-3-3l7.5-7.5"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5z"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+  <symbol id="i-shrink" viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></symbol>
+</defs></svg>
+
+<nav class="rail" aria-label="Panels">
+  <div class="logo" id="logo" title="Chopper"><svg class="i"><use href="#i-rotor"/></svg></div>
+  <button type="button" class="nav" id="nav-board" data-view="view-board" aria-pressed="true"><svg class="i"><use href="#i-board"/></svg>Board</button>
+  <button type="button" class="nav" id="nav-packs" data-view="view-packs" aria-pressed="false"><svg class="i"><use href="#i-packs"/></svg>Packs</button>
+  <button type="button" class="nav" id="nav-tasks" data-view="view-tasks" aria-pressed="false"><svg class="i"><use href="#i-tasks"/></svg>Tasks<b id="navtasks" hidden></b></button>
+  <button type="button" class="nav" id="nav-agents" data-view="view-agents" aria-pressed="false"><svg class="i"><use href="#i-agents"/></svg>Agents<b id="navagents" class="blue" hidden></b></button>
+  <button type="button" class="nav" id="nav-chops" data-view="view-chops" aria-pressed="false"><svg class="i"><use href="#i-chops"/></svg>Chops</button>
+  <button type="button" class="nav" id="nav-teach" data-view="view-teach" aria-pressed="false"><svg class="i"><use href="#i-teach"/></svg>Teach<b id="navteach" hidden>●</b></button>
+  <button type="button" class="nav" id="nav-vault" data-view="view-vault" aria-pressed="false"><svg class="i"><use href="#i-lock"/></svg>Vault</button>
+  <span class="gap"></span>
+  <button type="button" class="nav" id="nav-term" aria-pressed="false" aria-controls="term"><svg class="i"><use href="#i-term"/></svg>Terminal</button>
+  <button type="button" class="nav" id="nav-quit"><svg class="i"><use href="#i-power"/></svg>Quit</button>
+</nav>
+
+<div class="cover" id="cover" role="status" aria-live="polite" hidden><h2 id="covertitle"></h2><progress id="coverbar" max="100" hidden></progress><p id="covertext"></p><button type="button" class="btn p" id="coverretry" hidden>Try again</button></div>
+
+<aside class="side" aria-label="Side panel">
+  <section class="view" id="view-board">
+    <div class="vh"><h2>Run board</h2><span class="sub" id="boardsub"></span></div>
+    <div class="vb" id="runs" role="list" aria-live="polite"><p class="empty">No runs yet. A replay shows up here as a strip.</p></div>
+  </section>
+  <section class="view" id="view-packs" hidden>
+    <div class="vh"><h2>Task packs</h2><span class="sub" id="packssub"></span></div>
+    <div class="vb" id="packs"><p class="empty">Loading packs...</p></div>
+  </section>
+  <section class="view" id="view-vault" hidden>
+    <div class="vh"><h2>Vault</h2><span class="sub" id="vaultsub"></span></div>
+    <div class="vb">
+      <p class="vnote">Saved on this computer, encrypted with your Windows login. Agents see only the key and use it as
+        <code>{{vault:key}}</code>; Chopper types the value itself. Values are never shown again.</p>
+      <form id="vaultform" autocomplete="off">
+        <label>Label<input id="vlabel" required maxlength="80" placeholder="LinkedIn password"></label>
+        <label>Key<input id="vkey" required maxlength="64" pattern="[a-z0-9][a-z0-9._\-]{0,63}" placeholder="linkedin.password"></label>
+        <label>Kind<select id="vcat"><option value="credential">Password or secret</option><option value="personal">Personal info</option></select></label>
+        <label>Value<input id="vvalue" type="password" required maxlength="4096" autocomplete="new-password"></label>
+        <div class="row"><button type="submit" class="btn p">Save</button><span id="vaultmsg" role="status"></span></div>
+      </form>
+      <div id="vaultlist"></div>
+    </div>
+  </section>
+  <section class="view" id="view-tasks" hidden>
+    <div class="vh"><h2>Tasks for you</h2><span class="sub" id="taskssub"></span></div>
+    <div class="vb"><div id="othertasks"><div id="otherlist" aria-live="polite"></div></div><div id="onscreens"></div><div id="untold" role="status"></div>
+      <p class="empty" id="tasksempty">Nothing waiting for you. Approvals, logins and questions from agents land here.</p></div>
+  </section>
+  <section class="view" id="view-agents" hidden>
+    <div id="agents" style="display:contents">
+      <div class="vh"><h2>Background agents</h2><span class="sub" id="agentcount"></span>
+        <button type="button" class="btn act" id="stopall" hidden>Stop all</button>
+        <button type="button" class="btn" id="connect">Connect another agent</button></div>
+      <div class="vb" id="agentlist" aria-live="polite"><p class="empty">No background agents. The chat agent can start up to three.</p></div>
+    </div>
+  </section>
+  <section class="view" id="view-chops" hidden>
+    <div class="vh"><h2>Chops</h2><span class="sub" id="chopssub"></span></div>
+    <div class="vb" id="chops"><p class="empty">No Chops yet.</p></div>
+  </section>
+  <section class="view" id="view-teach" hidden>
+    <div id="teach" style="display:contents">
+      <div class="vh"><h2>Teach</h2><span id="teachstate"></span></div>
+      <div class="vb"><div id="teachbody"></div></div>
+    </div>
+  </section>
+</aside>
+
+<main class="stage-col" aria-label="Screens">
+  <div class="sthd">
+    <h1>Screens <span>· <b id="nscreens" style="font-weight:400">0</b> live</span></h1>
+    <div id="demobar" role="group" aria-label="Demo controls">
+      <button type="button" class="btn p" id="runrows">Run rows</button>
+      <button type="button" class="btn" id="chaos" aria-pressed="false">Chaos: off</button>
+    </div>
+    <div class="seg" role="group" aria-label="Screen layout">
+      <button type="button" id="lay-grid" aria-pressed="true"><svg class="i"><use href="#i-grid"/></svg>Grid</button>
+      <button type="button" id="lay-focus" aria-pressed="false"><svg class="i"><use href="#i-focus"/></svg>Focus</button>
+    </div>
+  </div>
+  <div id="grid"></div>
+  <section id="term" hidden aria-label="Terminal">
+    <div class="th">Terminal <span id="termcount"></span><button type="button" class="btn q icon" id="termclose" aria-label="Close terminal"><svg class="i"><use href="#i-x"/></svg></button></div>
+    <div id="termlog" role="log" aria-live="polite" aria-label="Chopper terminal activity"></div>
+  </section>
+</main>
+
+<section id="chat" aria-label="Agent chat">
+  <div class="ch"><h2>Agent</h2><span id="agentusage"></span><span id="agentstate">idle</span></div>
+  <div id="chattabs" role="tablist" aria-label="Chats"></div>
+  <div id="chatlog" role="log" aria-live="polite" aria-label="Conversation with the hosted agent"></div>
+  <form id="chatform"><label for="chatin" class="sr">Message to the agent</label>
+    <textarea id="chatin" rows="2" placeholder="Message the agent"></textarea>
+    <div class="row"><span class="hint">Enter to send · Shift+Enter new line</span>
+      <button type="button" class="btn q" id="stop" disabled>Stop</button>
+      <button type="submit" class="btn p icon" id="send" aria-label="Send"><svg class="i"><use href="#i-send"/></svg></button></div></form>
+</section>
+
+<footer class="status">
+  <button type="button" id="chromemode" aria-expanded="false" aria-controls="chromepop"><svg class="i" aria-hidden="true"><use id="browsericon" href="#i-info"/></svg><span id="browserlabel">Browser</span></button>
+  <div id="chromepop" hidden role="dialog" aria-label="Browser">
+    <section id="ext-on" hidden>
+      <h3>Using your Chrome, through the extension</h3>
+      <p>Chopper works in the orange "Chopper" tab group and in no other tab, with your logins. To stop it in a tab, press Cancel on Chrome's bar, or Stop in the extension's menu.</p>
+      <button type="button" class="btn" data-extoff>Turn off</button>
+    </section>
+    <section id="ext-off" hidden>
+      <h3>Recommended: use your own Chrome</h3>
+      <p>With Chopper's extension you stay logged in and see every step in its own tab group. Know the risks before you add it:</p>
+      <ul>
+        <li>Chopper acts <b>as you</b> on sites where you are logged in. A mistake, or a page that misleads the agent, can affect your real accounts. Sending, buying and deleting wait for your approval, but Chopper cannot recognise every such button.</li>
+        <li>Chrome will say the extension can read and change your data on all websites. It uses this only in its own tab group.</li>
+        <li>Other programs running under your Windows account could use the same connection.</li>
+        <li>Some sites forbid automation and may restrict your account.</li>
+      </ul>
+      <label class="risk"><input type="checkbox" id="extrisk"> I understand these risks</label>
+      <div class="row"><button type="button" class="btn p" id="extgo" disabled>Set up the extension</button>
+        <button type="button" class="btn q" id="extno">Keep the separate browser</button></div>
+    </section>
+    <section id="ext-steps" hidden>
+      <h3>Add the extension to Chrome</h3>
+      <ol><li>Open <code>chrome://extensions</code> in Chrome.</li><li>Turn on <b>Developer mode</b> (top right).</li>
+        <li>Click <b>Load unpacked</b> and choose this folder:<br><code id="extfolder"></code> <button type="button" class="btn" id="extcopy">Copy</button></li></ol>
+      <p>Waiting for the extension. Until it connects, Chopper uses its separate browser.</p>
+      <button type="button" class="btn" data-extoff>Turn off</button>
+    </section>
+    <section id="picsites" hidden>
+      <h3>Pictures always allowed</h3>
+      <p>The agent may see pictures of these sites without asking.</p>
+      <div id="piclist"></div>
+    </section>
+    <section id="sepchrome" hidden>
+    <h3>Separate Chrome</h3>
+    <p>Chopper's browser is your Google Chrome on its own Chopper profile, so Google's browser telemetry is on.</p>
+    <div class="row"><button type="button" class="btn" id="signin">Sign in (Chopper lets go)</button>
+      <button type="button" class="btn p" id="signindone" hidden>Done signing in</button></div>
+    <p id="signinnote" style="margin:8px 0 0"></p>
+    </section>
+  </div>
+  <span title="Hidden Win32 desktops and Chopper's browser windows, read-only. Frames are unredacted pixels. A named desktop is not a security boundary.">
+    <svg class="i"><use href="#i-info"/></svg>Not a sandbox</span>
+  <span><b id="nruns" style="font-weight:400">0</b>runs shown</span>
+  <span class="sp"></span>
+  <span id="ailabel">AI calls, latest run</span><span style="padding-left:0" id="aicalls">0</span>
+  <button type="button" id="taskcount">0 tasks</button>
+</footer>
+<div id="offline" role="alert" hidden><span class="spinner" aria-hidden="true"></span>Chopper is not answering. If you closed it, start it again; this page then carries on.</div>
+<div id="toasts" aria-live="polite"></div>
+
+<script>
+const $=id=>document.getElementById(id);
+const grid=$('grid'), cards=new Map();  // key -> {el, dot, wins, img, kind, ...}
+let focused=null, openRun=null, lastRuns=[];
+const screenRun=new Map();  // card key -> the newest run using that screen
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;}
+function icon(name){const s=document.createElementNS('http://www.w3.org/2000/svg','svg');s.setAttribute('class','i');s.setAttribute('aria-hidden','true');
+  const u=document.createElementNS('http://www.w3.org/2000/svg','use');u.setAttribute('href','#i-'+name);s.appendChild(u);return s;}
+function ago(iso){if(!iso)return '';const s=(Date.now()-Date.parse(iso))/1000;
+  return s<60?'just now':s<3600?Math.floor(s/60)+'m ago':s<86400?Math.floor(s/3600)+'h ago':Math.floor(s/86400)+'d ago';}
+
+// Lists are rebuilt only when their data changed, and never between press and release: that would swallow the click
+let held=false;
+addEventListener('pointerdown',()=>{held=true;},true);addEventListener('click',()=>{held=false;},true);
+for(const ev of ['pointerup','pointercancel','blur'])addEventListener(ev,()=>setTimeout(()=>{held=false;},0),true);
+const built=new Map();
+function same(name,...data){const sig=JSON.stringify(data);if(held||built.get(name)===sig)return true;built.set(name,sig);return false;}
+
+// Questions in the page's own dialog, one after another. fill(box, close) builds it, false = no longer needed; Esc closes with undefined
+let asking=Promise.resolve();
+function modal(title,fill){
+  const shown=asking.then(()=>new Promise(done=>{
+    const d=el('dialog','ask');const h=el('h2',null,title);h.id='askh';d.setAttribute('aria-labelledby','askh');d.tabIndex=-1;
+    const close=v=>{d.returnValue='';d.out=v;d.close();};
+    d.onclose=()=>{d.remove();done(d.out);};
+    d.append(h);if(fill(d,close,h)===false)return done();document.body.appendChild(d);d.showModal();
+    (d.querySelector('[data-first]')||d).focus();}));  // else the dialog itself: a key typed as it opens must not press a button
+  asking=shown.catch(()=>{});return shown;}
+function buttons(...list){const r=el('div','row');for(const [label,cls,fn,first] of list){const b=el('button','btn'+(cls?' '+cls:''),label);b.type='button';
+  b.onclick=()=>fn(b);if(first)b.dataset.first='1';r.appendChild(b);}return r;}
+const sure=(title,text,yes)=>modal(title,(d,close)=>d.append(el('p',null,text),buttons(['Cancel','',()=>close(false)],[yes,'p',()=>close(true),true])));
+const tell=(title,text)=>modal(title,(d,close)=>d.append(el('p',null,text),buttons(['OK','p',()=>close(),true])));
+
+$('connect').onclick=async()=>{
+  let list;try{list=(await getj('/api/connect')).agents;}catch(e){return tell('Not shown','Chopper did not answer. Check that it is still running, then try again.');}
+  modal('Connect another agent',(d,close)=>{
+    const l=el('label',null,'Which agent?'),pick=el('select');pick.id='connectpick';l.htmlFor=pick.id;
+    for(const a of list){const o=el('option',null,a.name);o.value=a.id;pick.appendChild(o);}
+    const where=el('p'),text=el('pre');text.tabIndex=0;text.setAttribute('aria-label','Text to copy');
+    const show=()=>{const a=list.find(x=>x.id===pick.value);where.replaceChildren('Add this to ',el('code',null,a.where),'. If the file already lists other MCP servers, add only the chopper part. Then restart the agent.');text.textContent=a.text;copy.textContent='Copy';};
+    const row=buttons(['Close','',()=>close()],['Copy','p',b=>navigator.clipboard.writeText(text.textContent).then(()=>{b.textContent='Copied';},()=>{getSelection().selectAllChildren(text);b.textContent='Press Ctrl+C';})]);
+    const copy=row.lastChild;pick.onchange=show;pick.dataset.first='1';show();
+    d.append(l,pick,where,text,el('p',null,'Keep Chopper open: you approve things here. An agent you connect this way keeps its own tools too, and Chopper cannot check what it does with those.'),row);});};
+
+// side panel: one view at a time, chosen on the rail
+function showView(id){
+  if(id==='view-packs')packsPanel();
+  if(id==='view-vault')vaultPanel();
+  for(const b of document.querySelectorAll('.rail .nav[data-view]')){const on=b.dataset.view===id;b.setAttribute('aria-pressed',on);$(b.dataset.view).hidden=!on;}
+}
+for(const b of document.querySelectorAll('.rail .nav[data-view]')) b.onclick=()=>showView(b.dataset.view);
+const term=$('term');
+function toggleTerm(on){term.hidden=!(on??term.hidden);$('nav-term').setAttribute('aria-pressed',!term.hidden);if(!term.hidden)terminal();}
+$('nav-term').onclick=()=>toggleTerm();$('termclose').onclick=()=>toggleTerm(false);
+$('taskcount').onclick=()=>showView('view-tasks');
+$('chromemode').onclick=()=>{const p=$('chromepop');p.hidden=!p.hidden;$('chromemode').setAttribute('aria-expanded',!p.hidden);};
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){$('chromepop').hidden=true;$('chromemode').setAttribute('aria-expanded','false');}
+  if(e.ctrlKey&&e.key==='`'){e.preventDefault();toggleTerm();}
+});
+
+function card(key,title,kind,src){
+  const c=el('section','card k-'+kind);
+  const bar=el('div','bar');
+  const c1=el('div','c1');const b=el('b',null,title);const wins=el('span','wins');
+  const rl=el('button','rl');rl.type='button';rl.hidden=true;c1.append(b,rl,wins);
+  const col=el('div','col');const k=el('span','kind',kind);const live=el('span','live');const dot=el('span','dot');const lt=el('span',null,'idle');
+  live.append(dot,lt);col.append(k,live);
+  const fin=el('span');fin.hidden=true;
+  const tools=el('div','tools');
+  const btn=el('button');btn.type='button';btn.setAttribute('aria-label','Focus '+title);btn.appendChild(icon('expand'));
+  const x=el('button','close');x.type='button';x.title='Close this screen (ends its apps or browser window)';x.appendChild(icon('x'));
+  x.setAttribute('aria-label','Close '+kind+' '+title);
+  x.onclick=async e=>{e.stopPropagation();
+    if(!await sure('Close "'+cards.get(key).b.textContent+'"?','Its apps or page close. An agent still using it gets an error.','Close it'))return;
+    const bad=await closeScreen(key);if(bad)tell('This window did not close',bad);};
+  tools.append(btn,x);bar.append(c1,col,tools);
+  const screen=el('div','screen');screen.tabIndex=0;screen.setAttribute('role','img');
+  screen.setAttribute('aria-label','Live view of '+kind+' '+title);
+  const img=new Image();img.alt='';if(src)img.src=src;screen.appendChild(img);
+  const wait=el('div','wait');const wt=el('span');const sp=el('span','spinner');sp.setAttribute('aria-hidden','true');wait.append(sp,wt);screen.appendChild(wait);
+  const tasks=el('details','tasks');tasks.hidden=true;tasks.open=true;
+  const tsum=el('summary',null,'Tasks for you');const tlist=el('div','tlist');tasks.append(tsum,tlist);
+  c.append(bar,screen,tasks);
+  const toggle=()=>{focused=focused===key?null:key;render();};
+  screen.onclick=toggle;btn.onclick=toggle;
+  screen.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggle();}};
+  grid.appendChild(c);const rec={el:c,b,dot,lt,wins,img,kind,btn,tasks,tsum,tlist,fin,title,rl,wait,wt};shown(rec,false,0);
+  rl.onclick=e=>{e.stopPropagation();const run=screenRun.get(key);if(!run)return;
+    openRun=run.run_id;showView('view-board');runs().then(()=>{const s=$('runs').querySelector('.run.open');if(s)s.scrollIntoView({block:'nearest'});});};cards.set(key,rec);return rec;
+}
+async function closeScreen(key){
+  const r=await post('/api/screens/close',key.startsWith('b:')?{browser:key.slice(2)}:{desktop:key});
+  return r&&(r.ok===false||r.error)?(r.error&&r.error.message||r.error||'It could not be closed.'):'';}
+// What a screen shows before its first picture, and when its picture stops changing
+function shown(r,drawn,age){
+  const text=!drawn?(r.kind==='browser'?'Opening the page…':'Connecting to this desktop…'):age>5?'The page is busy. Last picture '+Math.round(age)+' s ago':'';
+  r.wait.hidden=!text;r.wait.classList.toggle('over',drawn);if(r.wt.textContent!==text)r.wt.textContent=text;}
+function waits(r){shown(r,r.img.naturalWidth>0,r.at?Date.now()/1000-r.at:0);}
+function frame(r,url){  // the loaded picture itself replaces the old one: nothing is fetched twice, nothing goes black between two
+  if(r.loading){r.next=url;return;}r.loading=true;
+  const then=()=>{r.loading=false;if(r.next){const u=r.next;r.next=null;frame(r,u);}};
+  const next=new Image();next.alt='';next.onload=()=>{r.img.replaceWith(next);r.img=next;waits(r);then();};next.onerror=then;next.src=url;}
+function setLive(r,live,finished){r.dot.classList.toggle('live',live);r.lt.textContent=finished?'finished':live?'live':r.kind==='browser'?'busy':'idle';
+  r.fin.hidden=!finished;r.el.classList.toggle('fin',finished);}
+function drop(key){const r=cards.get(key);r.img.src='';r.el.remove();cards.delete(key);}
+function emptyGrid(){
+  const p=el('div','empty');const d=el('div','empty-big');
+  const s=document.createElementNS('http://www.w3.org/2000/svg','svg');s.setAttribute('class','i');s.setAttribute('viewBox','0 0 32 32');
+  const u=document.createElementNS('http://www.w3.org/2000/svg','use');u.setAttribute('href','#i-rotor');s.appendChild(u);
+  const row=el('div','row');
+  const a=el('button','btn','Ask the agent');a.type='button';a.onclick=()=>$('chatin').focus();
+  const pk=el('button','btn','Start a pack');pk.type='button';pk.onclick=()=>showView('view-packs');
+  const t=el('button','btn q','Teach a task');t.type='button';t.onclick=()=>showView('view-teach');
+  row.append(a,pk,t);
+  d.append(s,el('strong',null,'No screens yet'),el('span',null,'A hidden desktop or a browser window shows up here, live, when an agent or a replay opens one.'),row);
+  p.appendChild(d);return p;
+}
+function render(){
+  const shown=[...cards].filter(([,r])=>!r.el.classList.contains('gone'));
+  if(focused&&!shown.some(([k])=>k===focused))focused=null;
+  const stage=!!focused&&shown.length>1;
+  grid.classList.toggle('stage',stage);
+  const n=shown.length, cols=stage?Math.max(n-1,3):n<=1?1:n<=4?2:n<=9?3:4;
+  grid.style.setProperty('--cols',cols);grid.style.setProperty('--rows',stage?2:Math.max(1,Math.ceil(n/cols)));
+  for(const [k,r] of cards){
+    const main=stage&&k===focused, thumb=stage&&k!==focused;
+    r.el.classList.toggle('main',main);r.el.classList.toggle('thumb',thumb);
+    r.btn.replaceChildren(icon(main?'shrink':'expand'));r.btn.setAttribute('aria-label',(main?'Back to grid from ':'Focus ')+r.title);
+  }
+  $('lay-grid').setAttribute('aria-pressed',!stage);$('lay-focus').setAttribute('aria-pressed',stage);
+  const empty=grid.querySelector(':scope>.empty');
+  if(n&&empty) empty.remove();
+  if(!n&&!empty) grid.appendChild(emptyGrid());
+  $('nscreens').textContent=n;
+  link();
+  if(cardsMoved)cardsMoved();
+  drawTasks();  // a request may have come before its screen
+}
+$('lay-grid').onclick=()=>{focused=null;render();};
+$('lay-focus').onclick=()=>{if(focused)return;const first=[...cards].find(([,r])=>!r.el.classList.contains('gone'));if(first){focused=first[0];render();}};
+async function getj(u){return (await fetch(u,{cache:'no-store'})).json();}
+// Live streams stay open, so they go to the machine's other name: they must not use up the 6 requests above
+const STREAMS=location.protocol+'//'+(location.hostname==='localhost'?'127.0.0.1':'localhost')+':'+location.port;
+
+function screens(data){
+  const desktops=data.desktops.map(s=>s.desktop);
+  for(const d of desktops) if(!cards.has(d)) card(d,d,'desktop',STREAMS+'/stream?k='+data.key+'&desktop='+encodeURIComponent(d)+'&t='+Date.now());
+  for(const [k,r] of cards) if(r.kind==='desktop'&&!desktops.includes(k)) drop(k);
+  render();
+  for(const s of data.desktops){const d=s.desktop, r=cards.get(d);
+      setLive(r,s.live,!!s.finished);
+      if(r.el.classList.contains('gone')!==s.ended){r.el.classList.toggle('gone',s.ended);if(s.ended&&focused===d)focused=null;render();}
+      const w=s.windows||[];shown(r,r.img.naturalWidth>0||!!s.error,0);
+      r.b.textContent=w[0]||d;
+      r.wins.textContent=s.error?('Error: '+s.error):(w.length?[d,...w.slice(1)].join('  ·  '):d+'  ·  no windows yet');
+  }
+}
+function picture(key){  // hidden page: load it when the user comes back
+  const r=cards.get('b:'+key);if(!r)return;if(document.hidden){r.missed=true;return;}
+  r.missed=false;frame(r,'/browser.jpg?w='+encodeURIComponent(key)+'&t='+Date.now());}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)for(const [k,r] of cards)if(r.missed)picture(k.slice(2));});
+async function browser(s){
+  if(!s)try{s=await getj('/api/browser');}catch(e){return;}
+  const x=s.extension, own=s.mode==='chrome'&&!x.connected;
+  $('browserlabel').textContent='Browser: '+(x.connected?'your Chrome (extension)':own?'separate Chrome':'private Chromium');
+  $('chromemode').className=x.connected?'on':own?'warn':'';$('browsericon').setAttribute('href',own?'#i-warn':'#i-info');
+  $('ext-on').hidden=!x.connected;$('ext-steps').hidden=x.connected||!x.accepted;$('ext-off').hidden=x.connected||x.accepted;
+  $('picsites').hidden=!s.picture_sites.length;
+  if($('piclist').dataset.sig!==s.picture_sites.join()){$('piclist').dataset.sig=s.picture_sites.join();
+    $('piclist').replaceChildren(...s.picture_sites.map(site=>{const d=el('div','row');const b=el('button','btn','Remove');b.type='button';
+      b.setAttribute('aria-label','Remove '+site);b.onclick=async()=>{await post('/api/pictures/remove',{site});browser();};
+      d.append(el('code',null,site),b);return d;}));}
+  $('sepchrome').hidden=!own;$('extfolder').textContent=x.folder;
+  $('signin').hidden=!!s.signin_open;$('signindone').hidden=!s.signin_open;
+  $('signinnote').textContent=s.signin_open?'Sign in to Google and your sites in that Chrome window, then press Done.':'';
+  const open=new Set(s.windows.map(w=>'b:'+w.key));
+  let changed=false;
+  for(const k of [...cards.keys()]) if(k.startsWith('b:')&&!open.has(k)){drop(k);if(focused===k)focused=null;changed=true;}
+  for(const w of s.windows){
+    const k='b:'+w.key, name=w.name.replace(/^kept-\d+_/,'');
+    if(!cards.has(k)){card(k,name,'browser','');changed=true;}
+    const r=cards.get(k);
+    setLive(r,!w.busy,!!w.kept);
+    r.wins.textContent=(w.extension?'your Chrome (extension) · tab ':'browser window ')+name;
+    r.at=w.at;if(w.drawn&&!r.img.naturalWidth)picture(w.key);
+    waits(r);if(!w.drawn)r.lt.textContent='opening';
+  }
+  if(changed)render();
+}
+
+const STATE_TEXT={completed:'completed',failed:'failed',running:'running',waiting:'held for repair',cancelled:'cancelled',created:'created'};
+const GROUPS=[['waiting','Needs you'],['running','Replaying'],['created','Starting'],['done','Landed']];
+function secs(a,b){if(!a)return '';const t=((b?Date.parse(b):Date.now())-Date.parse(a))/1000;return t<0?'':t.toFixed(1)+' s';}
+function runCards(r){  // card keys of the screens a run opened (handed-over and kept ones too)
+  const s=r.screens;if(!s)return [];
+  return [...cards.keys()].filter(k=>k.startsWith('b:')?k.includes('_'+s.browser_prefix):s.desktops.includes(k));
+}
+function link(){
+  screenRun.clear();
+  for(const r of lastRuns) for(const k of runCards(r)) if(!screenRun.has(k)) screenRun.set(k,r);
+  const open=lastRuns.find(r=>r.run_id===openRun), lit=new Set(open?runCards(open):[]);
+  for(const [k,c] of cards){
+    c.el.classList.toggle('linked',lit.has(k));
+    const r=screenRun.get(k);c.rl.hidden=!r;
+    if(r){c.rl.textContent=r.chop+' · run #'+String(r.run_id).slice(-4);c.rl.title='Show this run on the board';}
+  }
+}
+async function runs(news){
+  const data=news?news.runs:lastRuns;
+  lastRuns=data;link();
+  $('nruns').textContent=data.length;
+  if(data.length){$('aicalls').textContent=data[0].ai_calls;$('ailabel').textContent='AI calls, latest run ('+data[0].chop+')';}
+  const active=data.filter(r=>r.state==='running').length;
+  $('boardsub').textContent=data.length?active+' replaying · '+data.filter(r=>r.ai_calls===0&&r.state==='completed').length+' landed with 0 AI':'';
+  $('logo').classList.toggle('spin',active>0);
+  if(same('runs',data,openRun,data.map(runCards),Math.floor(Date.now()/(active?1:60000))))return;
+  const box=$('runs');const keep=box.scrollTop;box.replaceChildren();
+  if(!data.length){box.appendChild(el('p','empty','No runs yet. A replay shows up here as a strip.'));return;}
+  const newest=new Set(), buckets={waiting:[],running:[],created:[],done:[]};
+  for(const r of data){
+    const latest=!newest.has(r.chop);newest.add(r.chop);
+    (buckets[r.state]||buckets.done).push([r,latest]);
+  }
+  for(const [g,label] of GROUPS){
+    const rows=buckets[g];if(!rows.length)continue;
+    const bay=el('div','bay');bay.append(el('span',null,label),el('span',null,String(rows.length)));box.appendChild(bay);
+    for(const [r,latest] of rows) box.appendChild(strip(r,latest));
+  }
+  box.scrollTop=keep;
+}
+function strip(r,latest){
+  const web=r.steps.some(s=>s.surface==='browser')&&!r.steps.some(s=>s.surface==='desktop');
+  const row=el('div','run s-'+r.state+(web?' web':'')+(openRun===r.run_id?' open':''));row.setAttribute('role','listitem');row.tabIndex=0;
+  const done=r.steps.filter(s=>s.outcome).length;
+  const top=el('div','top'), on=runCards(r);
+  const c1=el('div','c1');c1.append(el('span','name',r.chop),el('span','meta','v'+r.version+' · '+(STATE_TEXT[r.state]||r.state)+' · '+(r.state==='running'?secs(r.started_at):ago(r.started_at))+
+    (on.length?' · '+on.length+' screen'+(on.length>1?'s':''):'')));
+  const c2=el('div','col');c2.append(el('span','lbl','step'),el('span','big',done+'/'+r.steps.length));
+  const c3=el('div','col r');c3.append(el('span','lbl',r.ended_at?secs(r.started_at,r.ended_at):'#'+String(r.run_id).slice(-4)),
+    el('span','big ai'+(r.ai_calls?' some':''),r.ai_calls+' AI'));
+  top.append(c1,c2,c3);
+  const ticks=el('div','ticks');ticks.setAttribute('aria-label',done+' of '+r.steps.length+' steps done');
+  r.steps.forEach((s,i)=>{
+    const live=r.state==='running'&&!s.outcome&&i===done;
+    const t=el('span','tick'+(s.outcome?' '+s.outcome:'')+(live?' now':''));
+    t.title=s.step_key+' '+s.action+(s.outcome?' — '+s.outcome:'')+(s.duration_ms!=null?' ('+s.duration_ms+' ms)':'');
+    ticks.appendChild(t);
+  });
+  row.append(top,ticks);
+  if(latest&&(r.state==='failed'||r.state==='waiting')){  // older failures were already followed by another run
+    const fix=el('button','fix','Ask agent to repair');fix.type='button';
+    fix.onclick=e=>{e.stopPropagation();
+      say('Run '+r.run_id+' of Chop "'+r.chop+'" (v'+r.version+') failed. Use repair_request and repair_apply to repair it '+
+          'with the smallest change, then tell me in two sentences what changed and whether the new version replayed green. '+
+          'If other runs of the same batch failed the same way, cancel_replay them so their desktops close.');};
+    row.appendChild(fix);
+  }
+  if(openRun===r.run_id){
+    for(const k of on){const c=cards.get(k);
+      const b=el('button','show',on.length>1?'Show '+c.b.textContent:'Show screen');b.type='button';
+      b.onclick=e=>{e.stopPropagation();focused=k;render();c.el.scrollIntoView({block:'nearest'});};row.appendChild(b);}
+    const ul=el('ul','steps');
+    for(const s of r.steps){const li=el('li',s.outcome==='failed'||s.outcome==='uncertain'?'failed':null);
+      li.append(el('span',null,s.step_key),el('span',null,s.action),el('span','ms',(s.outcome||'pending')+(s.duration_ms!=null?' · '+s.duration_ms+' ms':'')));
+      ul.appendChild(li);}
+    row.appendChild(ul);
+  }
+  const toggle=()=>{openRun=openRun===r.run_id?null:r.run_id;link();runs();};
+  row.onclick=toggle;row.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggle();}};
+  return row;
+}
+async function chops(news){
+  if(document.activeElement&&document.activeElement.closest&&document.activeElement.closest('.dirform'))return;  // being edited
+  if(!news)try{news=await getj('/api/chops');}catch(e){return;}
+  const {chops:data,files}=news;
+  if(same('chops',data,files))return;
+  const box=$('chops');box.replaceChildren();
+  $('chopssub').textContent=data.length?String(data.length):'';
+  if(!data.length){box.appendChild(el('p','empty','No Chops yet. Record one through the agent or teach one by hand.'));return;}
+  if(files&&files.length){const d=el('div','chop');d.appendChild(el('div','name','Saved text files'));
+    for(const n of files){const b=el('button','btn q',n);b.type='button';b.title='Open '+n;b.onclick=()=>post('/api/files/open',{name:n});d.appendChild(b);}box.appendChild(d);}
+  for(const c of data){
+    const d=el('div','chop');d.appendChild(el('div','name',c.slug));
+    const tree=el('div','tree');
+    for(const v of c.versions.slice().reverse()){
+      const row=el('div','ver '+v.status);
+      row.append(el('b',null,'v'+v.version),el('span','st',v.status),
+        el('span',null,v.created_by+(v.parent!=null&&v.parent!==v.version-1?' · from v'+v.parent:'')));
+      row.title='v'+v.version+': '+v.status+', created by '+v.created_by+(v.parent!=null?', from v'+v.parent:'');
+      tree.appendChild(row);
+    }
+    const dv=el('div','dirs',c.directions||'');const ed=el('button','btn q',c.directions?'Edit directions':'Add directions');ed.type='button';
+    ed.onclick=()=>{const f=el('form','dirform');const x=el('textarea');x.rows=3;x.value=c.directions||'';x.setAttribute('aria-label','Directions for '+c.slug);
+      const ok=el('button','btn p','Save');ok.type='submit';const no=el('button','btn','Cancel');no.type='button';const m=el('p','note');
+      const done=()=>{built.delete('chops');x.blur();document.activeElement&&document.activeElement.blur();chops();};no.onclick=done;
+      f.append(x,ok,no,m);f.onsubmit=async e=>{e.preventDefault();const r=await post('/api/chops/directions',{slug:c.slug,directions:x.value});if(r.ok)done();else m.textContent=r.error||'could not save';};
+      dv.replaceWith(f);ed.remove();x.focus();};
+    d.append(tree,dv,ed);box.appendChild(d);
+  }
+}
+
+const termlog=$('termlog');
+function argvLine(a){return a.map(s=>!s||/\s/.test(s)?'"'+s+'"':s).join(' ');}
+let lastEvents=[];
+function terminal(news){
+  if(news)lastEvents=news.events;const events=lastEvents;
+  const n=events.filter(e=>e.kind==='cmd').length;
+  $('termcount').textContent=n?n+' command'+(n>1?'s':''):'';
+  if(term.hidden)return;
+  if(same('terminal',events))return;
+  const outs={};for(const e of events) if(e.kind==='out') outs[e.id]=e;
+  const atBottom=termlog.scrollHeight-termlog.scrollTop-termlog.clientHeight<40;
+  const frag=document.createDocumentFragment();
+  for(const e of events){
+    if(e.kind!=='cmd')continue;
+    const cmd=el('div','cmd'+(e.blocked?' blocked':''));const p=el('span','p','$');cmd.append(p,' ',argvLine(e.argv||[]));
+    if(e.blocked)cmd.append('   (needs your OK, risk '+(e.risk||'unknown')+')');
+    frag.appendChild(cmd);
+    const o=outs[e.id];
+    if(o){
+      if(o.stdout)frag.appendChild(el('div','out',o.stdout.replace(/\n$/,'')));
+      if(o.stderr){const d=el('div','out');d.appendChild(el('span','err',o.stderr.replace(/\n$/,'')));frag.appendChild(d);}
+      frag.appendChild(el('div','code',o.timed_out?'[timed out]':'[exit '+o.exit_code+']'));
+    }else if(!e.blocked)frag.appendChild(el('div','code','[running...]'));
+  }
+  termlog.replaceChildren(n?frag:el('div','code','No commands yet. Commands the agent runs show up here with their output.'));
+  if(atBottom)termlog.scrollTop=termlog.scrollHeight;
+}
+const chatlog=$('chatlog'), chatin=$('chatin'), send=$('send');
+let chatN=0, polling=false, stick=false;  // stick: jump to the newest message after you send
+let cur='c1';  // the chat tab shown; each tab is its own agent
+const tools=new Map();  // tool_use id -> its line, so parallel calls get their own result mark
+const CHAT_EMPTY='Ask the agent to record, replay or repair a Chop. It can only use Chopper\'s tools.';
+let ais=[], agentId='', mode='careful';
+const aiName=id=>(ais.find(a=>a.id===id)||{name:id}).name;
+function emptyChat(){  // nothing said yet: the AI can still be chosen
+  const d=el('div','empty');d.appendChild(el('p',null,CHAT_EMPTY));
+  const l=el('label','ai','AI for this chat'), pick=el('select'), hint=el('p','note');l.appendChild(pick);
+  const ml=el('label','ai','How it works'), mp=el('select'), mh=el('p','note');ml.appendChild(mp);d.append(l,hint,ml,mh);
+  for(const [v,t] of [['careful','Careful'],['fast','Fast']]){const o=el('option',null,t);o.value=v;mp.appendChild(o);}
+  const show=()=>{const a=ais.find(x=>x.id===pick.value);hint.textContent='';if(!a)return;
+    ml.hidden=mh.hidden=!a.modes;mp.value=mode;
+    mh.textContent=mode==='fast'?'Thinks less, so it is quicker and uses less. Good for forms and lists.':'Thinks more. Best for repairs and websites it has not used before.';
+    if(a.installed){hint.textContent=a.note;return;}
+    hint.append('Not installed on this computer. Install it yourself in PowerShell: ',el('code',null,a.install),' ');
+    const h=el('a',null,'About '+a.name);h.href=a.url;h.target='_blank';h.rel='noopener noreferrer';hint.append(h,'. '+a.note);};
+  d.fill=async()=>{try{ais=(await getj('/api/ais')).ais;}catch(e){return;}
+    pick.textContent='';for(const a of ais){const o=el('option',null,a.name+(a.installed?'':' (not installed)'));o.value=a.id;pick.appendChild(o);}
+    pick.value=ais.some(a=>a.id===agentId)?agentId:ais[0].id;show();agentLine();};
+  pick.onchange=async()=>{const want=pick.value,r=await post('/api/chat/ai',{chat:cur,ai:want});
+    if(r.error){tell('Not changed',r.error);pick.value=agentId;}else{agentId=want;try{localStorage.setItem('ai',want);}catch(e){}}show();agentLine();};
+  mp.onchange=async()=>{const want=mp.value,r=await post('/api/chat/ai',{chat:cur,mode:want});if(r.error)tell('Not changed',r.error);else mode=want;show();agentLine();};
+  return d;
+}
+let agentState='';
+const agentLine=()=>{$('agentstate').textContent=aiName(agentId)+(mode==='fast'&&ais.some(a=>a.id===agentId&&a.modes)?' · Fast':'')+' · '+agentState;};
+chatlog.appendChild(emptyChat());
+async function post(url,body){
+  let r;try{r=await fetch(url,{method:'POST',priority:'high',headers:{'Content-Type':'application/json','X-Chopper':'1'},body:JSON.stringify(body||{})});}
+  catch(e){return {error:'Chopper did not answer. Check that it is still running, then try again.'};}
+  return r.json().catch(()=>({error:'HTTP '+r.status}));
+}
+// Covers the page while the first start downloads what Chopper needs, and after Quit
+function cover(title,text){$('covertitle').textContent=title;$('covertext').textContent=text;$('cover').hidden=false;}
+async function firstRun(){
+  const r=await fetch('/api/first-run').then(x=>x.json()).catch(()=>null);
+  if(!r)return setTimeout(firstRun,2000);
+  if(!r.needed){$('cover').hidden=true;return;}
+  cover(r.error?'Setup did not finish':'Setting up Chopper',r.error?r.error+'. Check the internet connection.':
+    r.step+(r.total_mb?': '+r.done_mb+' of '+r.total_mb+' MB':'')+'. This happens once. The model runs on this computer and hides personal data from the agent.');
+  $('coverbar').hidden=!!r.error;if(r.total_mb)$('coverbar').value=100*r.done_mb/r.total_mb;else $('coverbar').removeAttribute('value');
+  $('coverretry').hidden=!r.error;
+  setTimeout(firstRun,1000);
+}
+$('coverretry').onclick=()=>post('/api/first-run');
+$('nav-quit').onclick=async()=>{
+  if(!await sure('Quit Chopper?','Working agents stop and its browser closes.','Quit'))return;
+  await post('/api/quit').catch(()=>{});cover('Chopper has quit','You can close this tab. Open Chopper from the Start menu to come back.');};
+firstRun();
+// Tasks for you: what only the user may do (log in, captcha, approve or review a submit), under the screen it belongs to
+const KIND_TEXT={login:'Log in',captcha:'Solve the check',review:'Review',approve:'Your OK needed',question:'Question',file:'File needed',picture:'Allow pictures',save_chop:'Save as a Chop?',close_windows:'Job done'};
+const AT_END=['save_chop','close_windows'];  // asked in a dialog when a job ends
+let knownTasks=null, audio=null;
+const unticked=new Set();  // batch rows the user unticked: kept when the group re-renders as more runs arrive
+function chime(){try{audio=audio||new AudioContext();const o=audio.createOscillator(),g=audio.createGain();
+  o.frequency.value=880;g.gain.setValueAtTime(0.15,audio.currentTime);g.gain.exponentialRampToValueAtTime(0.001,audio.currentTime+0.4);
+  o.connect(g).connect(audio.destination);o.start();o.stop(audio.currentTime+0.4);}catch(e){}}
+function cardKey(screen){return screen.startsWith('browser:')?'b:'+screen.slice(8):screen.slice(8);}
+// A click is acknowledged at once, followed until Chopper acted on it, and its outcome is said
+const sent=new Map();  // task id -> {label, at, posted, state}
+const DOING={approve:'Approving…',always:'Allowing…',reject:'Telling the agent no…',show:'Opening the window…',done:'Telling the agent…',answer:'Sending your answer…',file:'Sending the file…',dismiss:'Closing…'};
+let lastTasks=[];
+function mark(ids,decision){for(const id of ids){const t=lastTasks.find(t=>t.id===id);
+  sent.set(id,{label:t&&t.kind==='save_chop'?(decision==='approve'?'Saving…':'Not saving…'):t&&t.kind==='close_windows'?(decision==='approve'?'Closing…':'Keeping them…'):t&&t.kind==='picture'&&decision==='approve'?'Allowing…':DOING[decision],decision,at:Date.now(),posted:false,state:t&&t.state});}drawTasks();}
+async function decide(body){
+  const ids=body.ids||[body.id];mark(ids,body.decision);
+  const r=await post('/api/tasks/decide',body);
+  if(r.error){ids.forEach(id=>sent.delete(id));notice('That did not go through',r.error==='not an open task'?'This request had already ended.':r.error,'bad');}
+  else for(const id of ids)if(sent.has(id))sent.get(id).posted=true;
+  drawTasks();tasks();}
+function waitText(s){const late=Date.now()-s.at>8000;
+  return !late?s.label:s.posted?'Your click is saved. Chopper is busy and will act on it shortly.':'Still sending. The computer is busy…';}
+function outcome(t){
+  const what=t.reason.charAt(0).toUpperCase()+t.reason.slice(1);
+  if(t.error&&t.state!=='lapsed')return ['It did not work',t.error,'bad'];
+  if(t.kind==='save_chop')return t.state==='approved'?['Saved as a Chop','The agent can now run it again. It is in the Chops view.','good']:null;
+  if(t.kind==='close_windows')return null;
+  if(t.state==='rejected')return ['Not done','You said no, so Chopper did nothing.','good'];
+  if(t.state==='approved')return t.kind==='picture'?['Pictures of '+t.site+' allowed','The agent can look at the page now.','good']:['Approved and done',what,'good'];
+  if(t.state==='done')return ['Thanks','The agent can go on now.','good'];
+  return t.state==='lapsed'?null:['This request ended',t.state==='expired'?'The agent no longer needs it.':what,'bad'];}
+function settle(open,decided){  // tell the user how the tasks they clicked on ended
+  for(const [id,s] of sent){
+    const t=open.find(t=>t.id===id), end=decided.find(t=>t.id===id);
+    if(end){sent.delete(id);const o=s.decision!=='dismiss'&&outcome(end);if(o)notice(...o);}
+    else if(!t){if(s.posted){sent.delete(id);if(s.decision!=='dismiss')notice('This request ended','The agent that asked has stopped, so nothing was done.','bad');}}
+    else if(t.state!==s.state&&t.state!=='running')sent.delete(id);
+    else if(t.state!=='running'&&s.posted&&Date.now()-s.at>60000){sent.delete(id);notice('No reaction yet','Chopper has not acted on your click. Try once more.','bad');}
+  }}
+function waiting(text){const p=el('p','st wait');p.setAttribute('role','status');const s=el('span','spinner');s.setAttribute('aria-hidden','true');p.append(s,text);return p;}
+const drafts=new Map(), nodes=new Map();  // half-typed answers; a task's element is kept while the task is unchanged
+function taskSig(t){const s=sent.get(t.id);return t.id+t.state+(s?waitText(s):'');}
+function taskNode(t){const sig=taskSig(t), old=nodes.get(t.id);if(old&&old.sig===sig)return old.el;
+  const n=taskEl(t);nodes.set(t.id,{sig,el:n});return n;}
+function place(box,kids){const f=document.activeElement, back=f&&box.contains(f);box.replaceChildren(...kids);if(back&&box.contains(f))f.focus();}
+function taskEl(t){
+  const d=el('div','task');d.dataset.id=t.id;
+  const head=el('p');head.append(el('b',null,t.state==='lapsed'?'Not done':KIND_TEXT[t.kind]),': '+t.reason);if(t.window)head.title='window '+t.window;d.appendChild(head);
+  if(AT_END.includes(t.kind)){
+    if(sent.has(t.id))d.appendChild(waiting(waitText(sent.get(t.id))));
+    else{const r=el('div','row');const b=el('button','btn p','Answer');b.type='button';b.onclick=()=>atEnd(t);r.appendChild(b);d.appendChild(r);}
+    return d;}
+  if(t.kind!=='picture')for(const [k,v] of Object.entries(t.detail||{}))d.appendChild(el('p','what',k+': '+(typeof v==='string'?v:JSON.stringify(v))));
+  if(t.state==='running'){d.appendChild(waiting('Approved. Chopper is doing it now…'));return d;}
+  if(sent.has(t.id)){d.appendChild(waiting(waitText(sent.get(t.id))));return d;}
+  const row=el('div','row');
+  const st=el('p','st',t.state==='showing'?'The window is open: finish there.':'');
+  const btn=(label,decision,cls)=>{const b=el('button','btn'+(cls?' '+cls:''),label);b.type='button';b.onclick=()=>decide({id:t.id,decision});row.appendChild(b);};
+  const browser=t.screen.startsWith('browser:');
+  if(t.kind==='file'){const f=document.createElement('input');f.type='file';f.setAttribute('aria-label','Choose file');
+    d.append(f,el('p',null,'Names and contacts that Chopper recognises in a text file are hidden from the AI. A picture cannot be hidden: the AI sees it as it is, and its service may keep it.'));const b=el('button','btn p','Send file');b.type='button';
+    b.onclick=()=>{const file=f.files[0];if(!file){st.textContent='Choose a file first.';return;}
+      const rd=new FileReader();rd.onload=async()=>{st.textContent='Sending…';
+        const r=await post('/api/tasks/file',{id:t.id,name:file.name,data:rd.result.split(',')[1]});
+        if(r.error)st.textContent=r.error;else{mark([t.id],'file');sent.get(t.id).posted=true;tasks();}};rd.readAsDataURL(file);};
+    row.appendChild(b);}
+  else if(t.kind==='question'){const a=document.createElement('textarea');a.rows=2;
+    a.value=drafts.get(t.id)||'';a.oninput=()=>drafts.set(t.id,a.value);
+    a.setAttribute('aria-label','Your answer');d.appendChild(a);
+    const b=el('button','btn p','Send answer');b.type='button';
+    b.onclick=()=>{if(a.value.trim())decide({id:t.id,decision:'answer',answer:a.value.trim()});};row.appendChild(b);}
+  else if(t.state==='lapsed'){d.classList.add('lapsed');
+    st.textContent='The screen changed after you were asked (a field or the page address), so Chopper did not do it. The agent will look again.';
+    btn('OK','dismiss','p');}
+  else if(t.kind==='picture'){const s=t.detail.site;
+    d.append(el('p',null,'If you allow it, the agent gets pictures of what its windows show on '+s+' until this job is done. They go to its AI service.'),
+      el('p',null,'Names, photos, messages and numbers on the page cannot be hidden in a picture. Password fields and values from your Vault in a field are blacked out.'),
+      el('p',null,'Chopper does not save the pictures, but the AI program that runs the agent may keep copies on this computer.'));
+    btn('Allow for this job','approve','p');btn('Always allow '+s,'always');btn("Don't allow",'reject');}
+  else if(t.kind==='approve'){btn('Approve','approve','p');btn('Reject','reject');if(browser)btn('Review in browser','show','q');
+    if(t.state==='showing')btn('Done, I did it myself','done','q');}
+  else{if(browser)btn('Show browser','show','p');btn('Done','done');}
+  t.state==='lapsed'?d.append(st,row):d.append(row,st);return d;
+}
+function batchEl(ts){
+  const d=el('div','task batch');d.appendChild(el('p',null,'Your OK needed: '+ts.length+' runs of the same step: '+ts[0].reason));
+  const boxes=ts.map(t=>{const l=el('label');const c=document.createElement('input');c.type='checkbox';c.checked=!unticked.has(t.id);c.value=t.id;
+    c.onchange=()=>{c.checked?unticked.delete(t.id):unticked.add(t.id);};
+    l.append(c,' '+(t.window||t.screen)+(Object.keys(t.detail||{}).length?'  ('+Object.values(t.detail).map(v=>typeof v==='string'?v:JSON.stringify(v)).join(', ')+')':''));d.appendChild(l);return c;});
+  const mine=ts.find(t=>sent.has(t.id));if(mine){boxes.forEach(c=>{c.disabled=true;});d.appendChild(waiting(waitText(sent.get(mine.id))));return d;}
+  const row=el('div','row');
+  const go=(decision,checked)=>()=>decide({ids:boxes.filter(c=>c.checked===checked).map(c=>c.value),decision});
+  const a=el('button','btn p','Approve selected');a.type='button';a.onclick=async()=>{const un=boxes.filter(c=>!c.checked).map(c=>c.value);
+    await go('approve',true)();if(un.length)await decide({ids:un,decision:'reject'});};
+  const r=el('button','btn','Reject all');r.type='button';r.onclick=()=>decide({ids:boxes.map(c=>c.value),decision:'reject'});
+  row.append(a,r);d.append(row);return d;
+}
+let cardsMoved=null;  // the open question about windows, told when the screens change
+// When a job ends: save it as a Chop? close its windows? Esc leaves the question in "Tasks for you"
+const jobCards=t=>t.detail.screens.map(s=>s.slice(8)).flatMap(s=>
+  [...cards.keys()].filter(k=>k===s||k==='b:'+s||k.endsWith('_'+('kept-'+s).slice(0,40))));
+const cardName=k=>cards.get(k).kind==='desktop'?cards.get(k).b.textContent:'Browser: '+cards.get(k).title;
+function winList(keys,close){const ul=el('ul');
+  for(const k of keys){const li=el('li','win');const live=!cards.get(k).el.classList.contains('fin');
+    const n=el('span',null,cardName(k)+(live?' (in use)':''));n.title=n.textContent;li.appendChild(n);
+    if(close){const b=el('button','btn','Close');b.type='button';b.setAttribute('aria-label','Close '+cardName(k));
+      b.onclick=async()=>{b.disabled=true;b.textContent='Closing…';const bad=cards.has(k)?await closeScreen(k):'';b.textContent=bad?'Try again':'Closed';b.disabled=!bad;n.title=bad||n.title;};
+      li.appendChild(b);}
+    ul.appendChild(li);}
+  return ul;}
+const stillOpen=t=>lastTasks.some(x=>x.id===t.id)&&!sent.has(t.id);
+async function atEnd(t){
+  if(!stillOpen(t))return;
+  if(t.kind==='save_chop')return modal('Save this job as a Chop?',(d,close)=>{
+    if(!stillOpen(t))return false;
+    d.dataset.task=t.id;const s=t.detail, l=el('label',null,'Name'), i=el('input');i.id='chopname';l.htmlFor=i.id;i.value=t.reason;i.maxLength=120;
+    d.append(el('p',null,'The agent can then do these '+s.steps.length+' steps again whenever you ask, without working them out anew.'),l,i);
+    if(s.inputs.length)d.append(el('p',null,'You can change each time: '+s.inputs.join(', ')+'.'));
+    if(s.directions)d.append(el('p',null,'Note for later runs: '+s.directions));
+    if(s.may_send)d.append(el('p',null,'It has a step that may send something. Each run asks you before that step.'));
+    if(s.new_version)d.append(el('p',null,'You already have a Chop "'+s.slug+'". This becomes its newest version; the old one is kept.'));
+    const det=el('details'), ol=el('ol');det.append(el('summary',null,'Show the steps'),ol);for(const x of s.steps)ol.appendChild(el('li',null,x));
+    d.append(det,buttons(["Don't save",'',()=>{close();decide({id:t.id,decision:'reject'});}],
+      ['Save as a Chop','p',()=>{close();decide({id:t.id,decision:'approve',title:i.value.trim()});}]));});
+  const mine=()=>jobCards(t);
+  return modal('The job is done',(d,close,h)=>{
+    if(!stillOpen(t)||!mine().length)return false;
+    d.dataset.task=t.id;let pick=false, was='';const p=el('p'), list=el('div'), row=el('div');d.append(p,list,row);
+    cardsMoved=()=>{  // a window is taken over by the app a moment after the job: follow what is open now
+      const keys=pick?[...cards.keys()].filter(k=>!cards.get(k).el.classList.contains('gone')):mine(), n=keys.length;
+      if(!n&&!pick)return;  // between two owners for a moment
+      const now=JSON.stringify([pick,keys.map(k=>[k,cardName(k)])]);if(now===was)return;was=now;
+      list.replaceChildren(winList(keys,pick));
+      p.textContent=pick?(n?'Close the ones you no longer need. The others stay on the screen grid.':'All windows are closed.'):n===1?'Close the window it used?':'Close the '+n+' windows it used?';
+      row.replaceChildren(pick?buttons(['Done','p',()=>close()]):buttons(['No, let me choose','',()=>{delete d.dataset.task;decide({id:t.id,decision:'reject'});pick=true;h.textContent='Open windows';cardsMoved();d.focus();}],
+        [n===1?'Close it':'Close all '+n,'p',()=>{close();decide({id:t.id,decision:'approve'});}]));};
+    cardsMoved();}).then(()=>{cardsMoved=null;});
+}
+const askedAtEnd=new Set();
+function askAtEnd(){  // a finished job's windows can take a few seconds to come back as cards
+  for(const t of lastTasks)if(AT_END.includes(t.kind)&&!askedAtEnd.has(t.id)&&(t.kind==='save_chop'||jobCards(t).length===t.detail.screens.length||Date.now()/1000-t.created>8&&jobCards(t).length)){
+    askedAtEnd.add(t.id);atEnd(t);}}
+function notice(title,text,tone){
+  const d=el('div','toast '+tone);d.setAttribute('role',tone==='bad'?'alert':'status');const h=el('div','h');const txt=el('div');
+  txt.append(el('b',null,title),el('p',null,text));const x=el('button','btn q icon');x.type='button';x.setAttribute('aria-label','Dismiss');
+  x.appendChild(icon('x'));x.onclick=()=>d.remove();h.append(icon(tone==='bad'?'warn':'check'),txt,x);d.append(h);$('toasts').appendChild(d);
+  while($('toasts').children.length>3)$('toasts').firstChild.remove();
+  setTimeout(()=>d.remove(),tone==='bad'?15000:7000);}
+function toast(t){
+  const box=$('toasts');const d=el('div','toast');d.dataset.task=t.id;d.setAttribute('role','status');
+  const h=el('div','h');const txt=el('div');txt.append(el('b',null,KIND_TEXT[t.kind]||'Task'),el('p',null,t.reason.charAt(0).toUpperCase()+t.reason.slice(1)+(t.window?' (window '+t.window+')':'')));
+  const x=el('button','btn q icon');x.type='button';x.setAttribute('aria-label','Dismiss');x.appendChild(icon('x'));x.onclick=()=>d.remove();
+  h.append(icon('tasks'),txt,x);
+  const row=el('div','row');const show=el('button','btn p','Show');show.type='button';
+  show.onclick=()=>{d.remove();const k=cardKey(t.screen);
+    if(cards.has(k)&&!cards.get(k).el.classList.contains('gone')){focused=k;render();cards.get(k).el.scrollIntoView({block:'nearest'});}
+    else showView('view-tasks');};
+  row.appendChild(show);d.append(h,row);box.appendChild(d);
+  while(box.children.length>3)box.firstChild.remove();
+  setTimeout(()=>d.remove(),15000);
+}
+const ANSWERED={approved:'Approved',rejected:'You said no',done:'Done',lapsed:'Not done',failed:'It did not work'};
+function untoldList(ts){  // answered, but the agent does not know yet: only the user can get a stopped one going again
+  const box=$('untold'), sig=ts.map(t=>t.id).join();if(box.dataset.sig===sig)return;box.dataset.sig=sig;
+  box.replaceChildren(...ts.map(t=>{const d=el('div','task told');const p=el('p');p.append(el('b',null,ANSWERED[t.state]||t.state),': '+t.reason);
+    d.append(p,el('p','st','Your answer is saved. The agent has not picked it up yet. If it has stopped, type "continue" in its chat.'));return d;}));}
+async function tasks(r){
+  if(!r)try{r=await getj('/api/tasks');}catch(e){return;}
+  lastTasks=r.tasks;const q=document.querySelector('dialog.ask[data-task]');if(q&&!stillOpen({id:q.dataset.task}))q.close();  // answered or gone meanwhile
+  settle(r.tasks,r.decided||[]);untoldList(r.untold||[]);
+  const open=r.tasks, first=knownTasks===null, fresh=first?[]:open.filter(t=>!knownTasks.has(t.id));
+  const here=t=>t.batch||t.screen.startsWith('agent:');  // no screen of its own: the Tasks view opens and shows it, no notice needed
+  if(fresh.length){chime();for(const t of fresh.filter(t=>!AT_END.includes(t.kind)&&!here(t)).slice(0,3))toast(t);}
+  knownTasks=new Set(open.map(t=>t.id));
+  document.title=(open.length?'('+open.length+') ':'')+'Chopper';
+  for(const k of nodes.keys())if(!knownTasks.has(k)){nodes.delete(k);drafts.delete(k);}
+  for(const d of document.querySelectorAll('.toast[data-task]'))if(!knownTasks.has(d.dataset.task)||sent.has(d.dataset.task))d.remove();
+  drawTasks();
+  if((first?open:fresh).some(t=>t.batch||t.screen.startsWith('agent:')&&!AT_END.includes(t.kind)))showView('view-tasks');
+}
+function drawTasks(){
+  askAtEnd();
+  const open=lastTasks.filter(t=>t.kind!=='close_windows'||jobCards(t).length);
+  const batches=new Map(), byCard=new Map(), other=[];
+  for(const t of open){
+    if(t.batch){if(!batches.has(t.batch))batches.set(t.batch,[]);batches.get(t.batch).push(t);continue;}
+    const k=cardKey(t.screen);if(cards.has(k)){if(!byCard.has(k))byCard.set(k,[]);byCard.get(k).push(t);}else other.push(t);
+  }
+  for(const [k,rec] of cards){
+    const ts=byCard.get(k)||[];rec.tasks.hidden=!ts.length;rec.el.classList.toggle('needs',ts.length>0);
+    rec.tsum.textContent='Tasks for you ('+ts.length+')';
+    const sig=ts.map(taskSig).join();if(!held&&rec.tlist.dataset.sig!==sig){rec.tlist.dataset.sig=sig;place(rec.tlist,ts.map(taskNode));}
+  }
+  const list=$('otherlist'), groups=[...batches.values()];
+  const sig=other.map(taskSig).join()+'|'+groups.map(g=>g.map(taskSig).join()).join(';');
+  if(!held&&list.dataset.sig!==sig){list.dataset.sig=sig;place(list,[...groups.map(g=>g.length>1?batchEl(g):taskNode(g[0])),...other.map(taskNode)]);}
+  const on=$('onscreens');const osig=[...byCard].map(([k,ts])=>k+ts.length).join();
+  if(on.dataset.sig!==osig){on.dataset.sig=osig;on.replaceChildren(...[...byCard].map(([k,ts])=>{
+    const d=el('div','onscreen');d.append(icon('tasks'),el('span',null,ts.length+' under screen '+cards.get(k).b.textContent));
+    const b=el('button','btn','Show');b.type='button';b.onclick=()=>{focused=k;render();};d.appendChild(b);return d;}));}
+  $('tasksempty').hidden=open.length>0||$('untold').childElementCount>0;
+  $('taskssub').textContent=open.length?String(open.length):'';
+  $('navtasks').hidden=!open.length;$('navtasks').textContent=open.length;
+  $('taskcount').textContent=open.length+' task'+(open.length===1?'':'s');$('taskcount').classList.toggle('on',open.length>0);
+}
+// Background agents: workers the main agent started, each with its own windows; the user can stop any of them
+const STATE_LABEL={queued:'queued',running:'running',waiting_user:'waiting for you',done:'done',stopped:'stopped',failed:'failed'};
+const openAgents=new Set();
+async function agentsPanel(r){
+  if(!r)try{r=await getj('/api/agents');}catch(e){return;}
+  const ws=r.workers, list=$('agentlist');
+  const active=ws.filter(w=>!['done','stopped','failed'].includes(w.state)).length;
+  $('agentcount').textContent=ws.length?active+' active · '+r.max_running+' at a time':'';
+  $('stopall').hidden=!active;
+  $('navagents').hidden=!active;$('navagents').textContent=active;
+  const sig=JSON.stringify(ws.map(w=>[w.id,w.state,w.step,w.result,w.events.length,w.usage&&w.usage.spent]));
+  if(list.dataset.sig===sig)return;list.dataset.sig=sig;
+  if(!ws.length){list.replaceChildren(el('p','empty','No background agents. The chat agent can start up to '+r.max_running+'.'));return;}
+  list.replaceChildren(...ws.slice().reverse().map(w=>{
+    const d=el('details','agent');d.open=openAgents.has(w.id);d.ontoggle=()=>{d.open?openAgents.add(w.id):openAgents.delete(w.id);};
+    const s=el('summary');s.append(el('b',null,w.title),el('span','st '+w.state,STATE_LABEL[w.state]||w.state));
+    if(!['done','stopped','failed'].includes(w.state)){const b=el('button','btn','Stop');b.type='button';
+      b.onclick=async e=>{e.preventDefault();b.disabled=true;await post('/api/agents/stop',{id:w.id});agentsPanel();};s.appendChild(b);}
+    d.appendChild(s);if(w.usage&&w.usage.spent)d.appendChild(el('div','step','$'+w.usage.spent.toFixed(2)+' used'+(w.usage.budget?' · '+w.usage.percent+'% of $'+w.usage.budget.toFixed(2):'')));if(w.step)d.appendChild(el('div','step',w.step));d.appendChild(el('p','res',w.task));
+    if(w.events.length){const ol=el('ol');for(const e of w.events){
+      const t=e.kind==='tool_call'?e.tool:e.kind==='text'?e.text:e.kind==='done'?'turn ended':e.kind==='user'?'→ '+e.text:e.text||e.kind;
+      ol.appendChild(el('li',null,(t||'').slice(0,160)));}d.appendChild(ol);}
+    if(w.result)d.appendChild(el('p','res','Result: '+w.result));
+    return d;}));
+}
+$('stopall').onclick=async()=>{await post('/api/agents/stop',{all:true});agentsPanel();};
+$('extrisk').onchange=()=>{$('extgo').disabled=!$('extrisk').checked;};
+$('extgo').onclick=async()=>{const r=await post('/api/extension',{accept_risks:$('extrisk').checked});if(r.error)tell('Setup did not work',r.error);browser();};
+$('extno').onclick=()=>$('chromemode').click();
+$('extcopy').onclick=()=>navigator.clipboard.writeText($('extfolder').textContent).then(()=>{$('extcopy').textContent='Copied';});
+document.querySelectorAll('[data-extoff]').forEach(b=>b.onclick=async()=>{
+  if(!await sure('Turn the extension off?','Chopper goes back to its separate browser. You can also remove the extension in Chrome.','Turn off'))return;
+  await post('/api/extension',{off:true});$('extrisk').checked=false;$('extgo').disabled=true;browser();});
+$('signin').onclick=async()=>{
+  if(!await sure('Sign in yourself?','Chopper closes its Chrome windows (stop any running job first) and opens Chrome for you to sign in.','Open Chrome'))return;
+  const r=await post('/api/chrome/signin',{});if(r.error)tell('Chrome did not open',r.error);browser();};
+$('signindone').onclick=async()=>{await post('/api/chrome/signin',{done:true});browser();};
+// Vault: the user's own values; the page only ever sends them, it never gets them back
+async function vaultPanel(){
+  let data;try{data=await getj('/api/vault');}catch(e){return;}
+  $('vaultsub').textContent=data.items.length?String(data.items.length):'';
+  const list=$('vaultlist');list.replaceChildren();
+  for(const v of data.items){
+    const d=el('div','vitem');const t=el('div');const b=el('b',null,v.label);
+    b.appendChild(el('span','cat',v.category==='credential'?'password':'personal'));
+    t.append(b,el('code',null,'{{vault:'+v.key+'}}'));
+    const edit=el('button','btn','Change');edit.type='button';
+    edit.onclick=()=>{$('vlabel').value=v.label;$('vkey').value=v.key;$('vcat').value=v.category;$('vvalue').value='';$('vvalue').focus();};
+    const del=el('button','btn','Delete');del.type='button';
+    del.onclick=async()=>{if(!await sure('Delete "'+v.label+'"?','Chops that use {{vault:'+v.key+'}} will stop at that step.','Delete'))return;
+      await post('/api/vault/delete',{key:v.key});vaultPanel();};
+    d.append(t,edit,del);list.appendChild(d);
+  }
+}
+$('vlabel').oninput=()=>{if(!$('vkey').dataset.touched)$('vkey').value=$('vlabel').value.toLowerCase().trim().replace(/[^a-z0-9]+/g,'.').replace(/^\.+|\.+$/g,'').slice(0,64);};
+$('vkey').oninput=()=>{$('vkey').dataset.touched='1';};
+$('vaultform').onsubmit=async e=>{e.preventDefault();
+  const r=await post('/api/vault/set',{label:$('vlabel').value,key:$('vkey').value,category:$('vcat').value,value:$('vvalue').value});
+  $('vvalue').value='';
+  $('vaultmsg').textContent=r.ok?'Saved.':(r.error||'could not save');
+  if(r.ok){$('vlabel').value='';$('vkey').value='';delete $('vkey').dataset.touched;}
+  vaultPanel();};
+
+// Task packs: pick one, fill its inputs, and the chat agent is asked to do the task with that pack
+let packOpen=null;
+async function packsPanel(){
+  let data;try{data=await getj('/api/packs');}catch(e){return;}
+  const box=$('packs');box.replaceChildren();
+  $('packssub').textContent=data.packs.length?String(data.packs.length):'';
+  if(data.error)box.appendChild(el('p','empty',data.error));
+  if(!data.packs.length&&!data.error)box.appendChild(el('p','empty','No packs. Add one as a folder with a pack.yaml.'));
+  for(const p of data.packs){
+    const d=el('div','pack');d.dataset.pack=p.name;
+    const n=el('div','name',p.title);if(p.has_flow)n.appendChild(el('span','flow','flow'));
+    d.append(n,el('p',null,p.description));
+    if(p.sources.length)d.appendChild(el('p','src','Looks first: '+p.sources.join(' → ')));
+    if(packOpen===p.name)d.appendChild(packForm(p));
+    else{const b=el('button','btn use','Use this pack');b.type='button';b.onclick=()=>{packOpen=p.name;packsPanel();};d.appendChild(b);}
+    box.appendChild(d);
+  }
+}
+function packForm(p){
+  const f=el('form');
+  for(const [k,i] of Object.entries(p.inputs)){
+    const l=el('label');const h=el('span');h.appendChild(el('b',null,k));l.appendChild(h);
+    if(i.required&&i.default==null)h.appendChild(el('i',null,' · required'));
+    l.appendChild(el('span',null,i.description));
+    const inp=el('input');inp.name=k;inp.value=i.default??'';inp.required=!!(i.required&&i.default==null);
+    inp.setAttribute('aria-label',k);l.appendChild(inp);f.appendChild(l);
+  }
+  const row=el('div','row');const go=el('button','btn p','Start');go.type='submit';
+  const no=el('button','btn','Cancel');no.type='button';no.onclick=()=>{packOpen=null;packsPanel();};
+  row.append(go,no);f.append(row);
+  f.onsubmit=async e=>{e.preventDefault();
+    const vals=[...f.querySelectorAll('input')].filter(i=>i.value.trim()).map(i=>i.name+': '+i.value.trim());
+    await say('Use the task pack "'+p.name+'" (open_pack it first and follow it; if it can run its flow, use run_pack). '+
+      'Inputs: '+(vals.length?vals.join('; '):'none')+'.');
+    packOpen=null;await packsPanel();
+    const sent=$('packs').querySelector('[data-pack="'+p.name+'"]');if(sent)sent.appendChild(el('p','note','Sent to the chat agent.'));};
+  setTimeout(()=>{const i=f.querySelector('input');if(i)i.focus();},0);
+  return f;
+}
+async function say(text){
+  text=text.trim();if(!text)return;
+  const r=await post('/api/chat',{message:text,chat:cur});
+  if(r.error){chatlog.appendChild(el('div','msg error',r.error));return;}
+  chatin.value='';stick=true;chat();
+}
+function addEvent(e){
+  const empty=chatlog.querySelector('.empty');if(empty)empty.remove();
+  if(e.kind==='user'&&e.text.startsWith('The user finished these tasks:')){  // Chopper's own note to the agent, not the user's words
+    const m=el('div','msg done','Chopper told the agent what you decided');m.title=e.text;chatlog.appendChild(m);}
+  else if(e.kind==='user') chatlog.appendChild(el('div','msg user',e.text));
+  else if(e.kind==='text'){const m=el('div','msg text md');
+    if(e.html)m.innerHTML=e.html;else m.textContent=e.text;  // html: rendered by the Chopper app, raw HTML escaped
+    m.querySelectorAll('a').forEach(a=>{a.target='_blank';a.rel='noopener noreferrer';});chatlog.appendChild(m);}
+  else if(e.kind==='tool_call'){const t=el('div','msg tool');t.append(icon('tool'),e.tool);tools.set(e.data.id,t);chatlog.appendChild(t);}
+  else if(e.kind==='tool_result'){const t=tools.get(e.data.id);
+    if(t)t.appendChild(el('span','r '+(e.ok?'ok':'bad'),e.ok?'✓':'✗'));tools.delete(e.data.id);}
+  else if(e.kind==='done'){const c=e.data.turn_usd,u=e.data.used_usd??e.data.cost_usd;chatlog.appendChild(el('div','msg done',
+    'done'+(e.data.turns?' · '+e.data.turns+' turns':'')+(c!=null?' · this turn $'+c.toFixed(2):'')+(c==null&&!u?' · cost not reported':u!=null?' · total used $'+u.toFixed(2):'')));}
+  else if(e.kind==='notice') chatlog.appendChild(el('div','msg notice',e.text));
+  else if(e.kind==='error'){const m=el('div','msg error',e.text);chatlog.appendChild(m);
+    if(e.data.sign_in){const b=el('button','btn p','Sign in');b.type='button';m.append(document.createElement('br'),b);
+      b.onclick=async()=>{b.disabled=true;const r=await post('/api/chat/sign-in',{chat:cur});if(r.error){tell('Could not sign in',r.error);b.disabled=false;}};}}
+}
+async function chat(){
+  if(polling)return;  // overlapping polls would append the same events twice
+  polling=true;
+  const asked=cur;
+  let r;try{r=await getj('/api/chat?chat='+cur+'&since='+chatN);}catch(e){return;}finally{polling=false;}
+  if(asked!==cur)return;  // the user switched tabs meanwhile
+  if(r.closed){switchChat('c1');return;}
+  chatNews(r);
+}
+function chatNews(r){
+  const atBottom=chatlog.scrollHeight-chatlog.scrollTop-chatlog.clientHeight<60;
+  const first=chatN===0;for(const e of r.events)if(e.n>=chatN){addEvent(e);chatN=e.n+1;}
+  if(first&&r.restored&&r.events.length)chatlog.appendChild(el('div','msg notice','This chat is from an earlier session. Write to go on with it, or press x on its tab to delete it.'));
+  const st=$('agentstate');agentState=r.busy?'working…':r.usage&&r.usage.paused?'paused':'idle';
+  const blank=chatlog.querySelector('.empty'), other=agentId!==r.agent||mode!==r.mode;agentId=r.agent;mode=r.mode;agentLine();
+  if(other){if(blank)blank.fill();else if(!ais.length)getj('/api/ais').then(x=>{ais=x.ais;agentLine();}).catch(()=>{});}
+  st.classList.toggle('busy',r.busy);
+  const u=r.usage;$('agentusage').textContent=!u||(!u.spent&&!u.paused)?'':'used $'+u.spent.toFixed(2)+(u.budget?' · '+u.percent+'%':'');
+  $('agentusage').title='Total cost at API prices, as the agent reports it'+(u&&u.budget?'; percent of its $'+u.budget.toFixed(2)+' budget':'');
+  $('agentusage').classList.toggle('warn',!!(u&&u.paused));
+  send.disabled=r.busy;$('stop').disabled=!r.busy;
+  if(r.events.length&&(atBottom||stick)){chatlog.scrollTop=chatlog.scrollHeight;stick=false;}
+}
+$('chatform').onsubmit=e=>{e.preventDefault();say(chatin.value);};
+chatin.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();if(!send.disabled)say(chatin.value);}};
+$('stop').onclick=()=>post('/api/chat/stop',{chat:cur});
+function switchChat(c){
+  if(c===cur)return;cur=c;chatN=0;agentId='';tools.clear();chatlog.textContent='';
+  chatlog.appendChild(emptyChat());
+  chatTabs();chat();
+}
+async function chatTabs(s){
+  if(!s)try{s=await getj('/api/chats');}catch(e){return;}
+  const list=s.chats.length?s.chats:[{id:'c1',busy:false,title:'New chat'}];
+  if(!list.some(c=>c.id===cur)){switchChat(list[0].id);return;}
+  if(same('tabs',list,cur,s.max))return;
+  const bar=$('chattabs');bar.textContent='';
+  for(const c of list){
+    const tab=el('div','tab'+(c.id===cur?' on':'')+(c.busy?' busy':''));tab.setAttribute('role','presentation');
+    const t=el('button','t',c.title);t.type='button';t.setAttribute('role','tab');t.setAttribute('aria-selected',c.id===cur);
+    t.title=c.title;t.onclick=()=>switchChat(c.id);
+    const x=el('button','x');x.type='button';x.appendChild(icon('x'));x.setAttribute('aria-label','Close chat '+c.title);x.title='Close and delete this chat';
+    x.onclick=async()=>{if(c.busy&&!await sure('Close this chat?','Its agent is still working and will be stopped.','Stop and close'))return;
+      await post('/api/chat/close',{chat:c.id});if(c.id===cur){const o=list.find(z=>z.id!==c.id);switchChat(o?o.id:'c1');}chatTabs();};
+    tab.append(t,x);bar.appendChild(tab);
+  }
+  const add=el('button');add.type='button';add.appendChild(icon('plus'));add.disabled=list.length>=s.max;
+  add.title=add.disabled?'At most '+s.max+' chats; close one first':'New chat (its own agent)';add.setAttribute('aria-label',add.title);
+  add.onclick=async()=>{if(!s.chats.length)await post('/api/chat/new',{});let ai='';try{ai=localStorage.getItem('ai')||'';}catch(e){}const r=await post('/api/chat/new',{ai});if(r.error){tell('No new chat',r.error);return;}switchChat(r.chat);};
+  bar.appendChild(add);
+}
+let demo=null;
+async function demoState(){
+  try{demo=await getj('/api/demo');}catch(e){return;}
+  $('demobar').classList.toggle('on',!!demo.enabled);
+  if(!demo.enabled)return;
+  $('runrows').textContent='Run '+demo.rows.length+' rows';
+  const c=$('chaos');c.setAttribute('aria-pressed',String(demo.chaos));c.textContent='Chaos: '+(demo.chaos?'ON':'off');
+}
+$('runrows').onclick=()=>say('Run the Chop "'+demo.slug+'" once per customer, all in parallel with one replay_many call '+
+  '(param "name"): '+demo.rows.join(', ')+'. Then tell me in one sentence how many passed.');
+$('chaos').onclick=async()=>{await post('/api/demo/chaos',{on:!demo.chaos});demoState();};
+demoState();
+// Teach (B15): the user does a task by hand in a Chopper browser window; it becomes a Chop
+let teachKey='';
+function stepText(s){return s.tool==='browser_navigate'?'open '+s.label:s.tool==='browser_click'?'click '+s.label:
+  s.tool==='browser_copy_text'?'copy the text '+s.label:s.tool==='save_text'?(s.append?'add the copied text to ':'save the copied text to ')+s.label:
+  s.tool==='browser_check'?(s.checked?'tick ':'untick ')+s.label:s.tool==='browser_select_option'?'choose "'+s.text+'" in '+s.label:
+  (/^\{\{copied:/.test(s.text)?'paste the copied text':'type "'+s.text+'"')+' into '+s.label+(s.submit?' + Enter':'');}
+async function teachPanel(t){
+  if(!t)try{t=await getj('/api/teach');}catch(e){return;}
+  const mode=t.active?'active':t.steps.length?'save':'idle', key=mode+':'+t.steps.length+':'+t.notes.length;
+  $('teachstate').textContent=t.active?'● watching you in '+(t.browser==='extension'?'your Chrome':'window "'+t.window+'"'):'';
+  $('navteach').hidden=!t.active;
+  if(key===teachKey)return;teachKey=key;
+  const body=$('teachbody');body.textContent='';
+  const msg=el('p','note');
+  const list=()=>{const ol=el('ol');for(const s of t.steps){const li=el('li',s.unsure?'unsure':null,stepText(s)+(s.unsure?' (not sure which element)':''));ol.appendChild(li);}return ol;};
+  if(mode==='idle'){
+    const f=el('form');const u=el('input');u.placeholder='Page to start on, e.g. https://example.com';u.setAttribute('aria-label','Page to start teaching on');
+    const b=el('button','btn p','Teach');b.type='submit';f.append(u,b);
+    f.onsubmit=async e=>{e.preventDefault();b.disabled=true;msg.textContent='Opening…';
+      const r=await post('/api/teach',{action:'start',url:u.value.trim()});b.disabled=false;
+      msg.textContent=r.ok?'':((r.error&&r.error.message)||'could not start');teachKey='';teachPanel();};
+    body.append(el('p','note','Do a task by hand in the browser; Chopper turns it into a Chop that replays without AI.'),f,msg);
+  }else if(mode==='active'){
+    const b=el('button','btn p','Stop teaching');b.onclick=async()=>{await post('/api/teach',{action:'stop'});teachKey='';teachPanel();};
+    body.append(el('p','note',(t.browser==='extension'?'Work in the tab that opened in your Chrome; other tabs are not watched.':'Work in the window that opened.')+' It closes when you stop. Passwords are not recorded.'),list());
+    const tools=el('div','btns');const cp=el('button','btn','Copy a text');cp.type='button';
+    cp.onclick=async()=>{const r=await post('/api/teach',{action:'pick'});msg.textContent=r.ok?'In the page, point at the text and click it. Arrow up takes a bigger part, Esc cancels. Ctrl+C on a selection works too.':((r.error&&r.error.message)||'could not start');};
+    tools.append(cp);if(t.steps.length)body.append(tools);else body.append(el('p','note','Opening the page…'));
+    if(t.steps.some(s=>s.tool==='browser_copy_text')){const f=el('form');const n=el('input');n.placeholder='file name, e.g. answers';n.setAttribute('aria-label','Text file name');
+      const a=document.createElement('input');a.type='checkbox';const l=el('label','p');l.append(a,'add to the same file every run');const s=el('button','btn','Save to text file');s.type='submit';
+      f.append(n,s,l);f.onsubmit=async e=>{e.preventDefault();const r=await post('/api/teach',{action:'save_text',name:n.value.trim(),append:a.checked});
+        if(r.ok){teachKey='';teachPanel();}else msg.textContent=(r.error&&r.error.message)||'could not add it';};body.append(f);}
+    body.append(msg,b);
+  }else{
+    body.append(el('p','note','Tick the typed values and choices that change on every run and name them.'));
+    const ol=el('ol'),picks=[];
+    for(const s of t.steps){const li=el('li',s.unsure?'unsure':null,stepText(s)+(s.unsure?' (not sure which element)':''));
+      if((s.tool==='browser_type'&&!/^\{\{copied:/.test(s.text))||s.tool==='browser_select_option'){const row=el('div','p');const c=document.createElement('input');c.type='checkbox';
+        c.setAttribute('aria-label','Step '+(s.i+1)+' changes per run');const n=el('input');n.placeholder='name, e.g. customer';
+        n.setAttribute('aria-label','Input name for step '+(s.i+1));n.disabled=true;c.onchange=()=>{n.disabled=!c.checked;if(c.checked)n.focus();};
+        row.append(c,el('span',null,'changes per run'),n);li.appendChild(row);picks.push([s.i,c,n]);}
+      ol.appendChild(li);}
+    for(const n of t.notes)body.appendChild(el('p','unsure',n));
+    const f=el('form');const slug=el('input');slug.placeholder='name, e.g. add-order';slug.setAttribute('aria-label','Chop name');
+    const title=el('input');title.placeholder='what it does';title.setAttribute('aria-label','Chop title');
+    const save=el('button','btn p','Save Chop');save.type='submit';const drop=el('button','btn','Discard');drop.type='button';
+    const dir=el('textarea');dir.rows=3;dir.style.width='100%';dir.placeholder='Any directions for Chopper? (optional) e.g. If a popup appears, close it. Use the newest reply.';dir.setAttribute('aria-label','Any directions for Chopper?');
+    f.append(slug,title,dir,save,drop);
+    drop.onclick=async()=>{if(!await sure('Discard the taught steps?','They are not saved as a Chop.','Discard'))return;await post('/api/teach',{action:'discard'});teachKey='';teachPanel();};
+    f.onsubmit=async e=>{e.preventDefault();const params={};for(const [i,c,n] of picks)if(c.checked)params[i]=n.value.trim();
+      const r=await post('/api/teach',{action:'save',slug:slug.value.trim(),title:title.value.trim(),params,directions:dir.value});
+      if(r.ok){teachKey='';await teachPanel();$('teachbody').prepend(el('p','note','Saved "'+r.slug+'" v'+r.version+
+        (r.params.length?' with inputs '+r.params.join(', ')+'. Ask the agent to run it for a list of values.':'.')));chops();}
+      else msg.textContent=(r.error&&r.error.message)||'could not save';};
+    body.append(ol,f,msg);
+  }
+}
+render();
+// Chopper sends what changed down one open connection; the page never asks on a timer
+const TELL={tasks,browser,screens,runs,agents:agentsPanel,teach:teachPanel,chops,terminal,
+  chats:s=>{const before=cur;chatTabs(s);if(cur===before&&!chatN)chat();},
+  chat:r=>{if(r.chat!==cur)return;r.from>chatN?chat():chatNews(r);},
+  frame:f=>picture(f.key)};
+let lost;
+function shut(){  // Chopper was started anew and does not know this tab yet
+  clearTimeout(lost);lost=1;$('offline').hidden=false;$('offline').textContent='Chopper was restarted. Go on in the tab it opened, or reload this one.';}
+const me=Math.random().toString(36).slice(2), told=new EventSource('/api/events?page='+me);
+const seen=()=>post('/api/visible',{page:me,visible:!document.hidden}).catch(()=>{});
+document.addEventListener('visibilitychange',seen);  // in the background Chopper draws no browser pictures
+told.onopen=()=>{if(document.hidden)seen();clearTimeout(lost);lost=null;$('offline').hidden=true;};
+told.onerror=()=>{if(told.readyState===2){shut();return;}lost=lost||setTimeout(()=>{$('offline').hidden=false;},4000);};  // the browser connects again by itself
+const waitingNews=new Map();  // what came in while the pointer was down
+for(const [topic,fn] of Object.entries(TELL))told.addEventListener(topic,e=>{const d=JSON.parse(e.data);
+  if(held&&topic!=='frame'&&topic!=='chat')waitingNews.set(topic,d);else{waitingNews.delete(topic);fn(d);}});
+// Only clocks on this page: running times, "x s ago", a click still being worked on. No requests.
+setInterval(()=>{
+  if(!held&&waitingNews.size){const w=[...waitingNews];waitingNews.clear();for(const [t,d] of w)TELL[t](d);}
+  runs();askAtEnd();for(const r of cards.values())if(r.at)waits(r);
+  if(sent.size){settle(lastTasks,[]);drawTasks();}
+},1000);
+</script></body></html>

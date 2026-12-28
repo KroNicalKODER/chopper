@@ -1,0 +1,19 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Chopper</title>
+<style>
+:root{color-scheme:dark}
+body{width:300px;margin:0;padding:14px;background:#0f1a2a;color:#e6edf5;font:13px/1.45 system-ui}
+h1{font-size:15px;margin:0 0 6px}p{margin:0 0 10px;color:#a3b2c6}
+#state::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px;background:#7d90a9}
+#state.on::before{background:#7fd1a4}
+ul li{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:6px 0;border-top:1px solid #1f3048}
+ul{list-style:none;margin:0 0 10px;padding:0}li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button{background:#ff7a1a;color:#1a0d00;border:0;border-radius:5px;padding:5px 11px;font:600 12px system-ui;cursor:pointer}
+button:focus-visible{outline:2px solid #e6edf5;outline-offset:2px}
+ol{margin:0 0 10px;padding-left:18px}
+[hidden]{display:none}
+small{color:#7d90a9}
+</style>
+<h1>Chopper</h1><p id="state" role="status">Looking for Chopper…</p><div id="setup" hidden><p id="why"></p><ol><li>Open Chopper.</li><li>Click <b>Browser</b> at the bottom left.</li><li>Read the risks, tick the box and press <b>Set up the extension</b>.</li></ol>
+<button id="again">Check again</button></div><ul id="tabs"></ul>
+<small>Chopper works only in the tabs of the orange "Chopper" group. There it acts as you, with your logins.</small>
+<script src="popup.js"></script></html>

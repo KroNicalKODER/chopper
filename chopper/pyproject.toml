@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "chopper"
+version = "0.1.0"
+description = "Chopper desktop + browser + terminal automation engine and MCP server"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+dependencies = [
+    "pywin32",
+    "pywinauto",
+    "pillow>=13.0.0",
+    "psutil==7.2.2",
+    "mcp",
+    "pydantic-settings==2.16.1",
+    "playwright==1.64.1",
+    "websockets==17.4",
+    # Chop DB + vault (db/, docs/DB.md D7)
+    "sqlalchemy==2.1.4",
+    "alembic==1.20.0",
+    # redaction pipeline (core/redaction). en_core_web_lg is installed separately:
+    #   python -m spacy download en_core_web_lg   # 3.8.0, ~400 MB
+    "presidio-analyzer==2.2.364",
+    "spacy==3.8.16",
+    "tiktoken==0.14.0",
+    "wordfreq==3.1.1",
+    # documents (surfaces/browser/documents.py)
+    "pypdf==6.21.4",
+    "python-docx==1.2.0",
+    "markdown-it-py==4.2.0",
+    "jinja2==3.1.6",
+]
+
+[project.scripts]
+chopper-mcp = "chopper.mcp.server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+chopper = ["mcp/PLAYBOOK.md", "viewer/static/*.html", "viewer/static/fonts/*", "packs/builtin/*/pack.yaml",
+           "extension/*", "testapp/*.json", "trajectory/*.js", "surfaces/browser/*.js"]
+"chopper.db" = ["migrations/*/*.py", "migrations/*/*.mako", "migrations/*/versions/*.py"]

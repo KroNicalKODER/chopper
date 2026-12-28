@@ -1,0 +1,21 @@
+name: shopping
+title: Compare prices and shop
+description: Find a product on several shops, compare price, delivery and seller, and report; buying waits for the user.
+inputs:
+  product: {description: "What to look for, as precise as possible (model, size, colour)"}
+  budget: {description: "Highest price in rupees", required: false}
+sources:
+  - {name: Amazon.in, url: "https://www.amazon.in/", use: "search box, first non-sponsored exact match"}
+  - {name: Flipkart, url: "https://www.flipkart.com/", use: "close the login popup, then search"}
+  - {name: Croma, url: "https://www.croma.com/", use: "electronics"}
+  - {name: Reliance Digital, url: "https://www.reliancedigital.in/", use: "electronics"}
+tools:
+  prefer: [browser_navigate, find_elements, find_near, browser_read_text, make_document]
+  avoid: [web_search]
+approve_words: ["add to cart", "buy now", "proceed to pay", "place order"]
+playbook: |
+  1. Open each source in its own window (window = shop name) so they run in parallel.
+  2. Read the product name and price with find_elements / find_near / browser_read_text; check it is the same model.
+  3. Never add to cart or buy unless the user asked; those clicks become approve tasks anyway.
+  4. Report a table (shop, exact name, price, delivery, link) and make_document when the user wants a file.
+flow: []

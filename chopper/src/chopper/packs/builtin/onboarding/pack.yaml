@@ -1,0 +1,28 @@
+name: onboarding
+title: Set up a work machine
+description: Install the software a team needs, from the sources the company allows, within its proxy and firewall rules; every install waits for the user's OK.
+inputs:
+  software: {description: "What to install, comma separated (e.g. Git, Python 3.13, VS Code, Slack)"}
+  allowed_sources: {description: "Where installs may come from, in order (company catalog, winget, vendor site)", default: "winget, vendor site"}
+  company_catalog: {description: "Company software portal or internal winget source name, if any", required: false}
+  rules: {description: "Anything IT requires: proxy, versions, install folder, per-user only", required: false}
+sources:
+  - {name: Company catalog, url: "", use: "first when the user gave company_catalog: Company Portal, an intranet page or an internal winget source; never bypass it"}
+  - {name: winget, url: "https://learn.microsoft.com/windows/package-manager/winget/", use: "winget search/show/list need no approval; winget install does"}
+  - {name: Vendor site, url: "", use: "web_search for the vendor; only the vendor's own domain, never mirrors; download then wait_for_file"}
+tools:
+  prefer: [check_command_policy, run_command, browser_navigate, wait_for_file, ask_user, make_document]
+  avoid: [start_session]
+approve_words: ["install", "uninstall", "restart now"]
+playbook: |
+  1. Read the machine's rules first, without approval: `netsh winhttp show proxy`, `netsh advfirewall show allprofiles state`,
+     `winget --version`. A proxy or a blocked download is a fact to report, never something to change or route around.
+  2. Per item: `winget list --id <id> --disable-interactivity` (already installed? then check the version against rules and skip).
+     Find the exact package with `winget search` / `winget show` and confirm the publisher. Use only allowed_sources, in order.
+  3. Show the user a plan (item, source, package id or URL, version, per-user or machine-wide) with ask_user before installing.
+  4. Install one item at a time with run_command: it becomes the user's approve task (command, risk, reasons) and runs only
+     on their Approve; wait_for_user_tasks returns the output. Prefer `winget install --id <id> --exact --scope user --disable-interactivity`. Never accept license or source
+     agreements for the user (no --accept-* flags) and never request elevation; if an item needs admin, list it for IT.
+  5. Verify each install (`<tool> --version` or `winget list --id <id>`), stop at the first failure and report its output.
+  6. End with a table (item, result, version, note) and make_document when the user wants a file for IT.
+flow: []

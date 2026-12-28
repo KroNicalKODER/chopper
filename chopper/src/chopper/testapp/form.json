@@ -1,0 +1,20 @@
+{
+  "title": "Chopper Order Form",
+  "size": [520, 470],
+  "controls": [
+    {"id": "name_label", "type": "label", "text": "Customer name", "x": 20, "y": 20, "w": 120, "h": 22},
+    {"id": "name", "type": "edit", "x": 150, "y": 18, "w": 330, "h": 24},
+    {"id": "city_label", "type": "label", "text": "City", "x": 20, "y": 56, "w": 120, "h": 22},
+    {"id": "city", "type": "edit", "x": 150, "y": 54, "w": 330, "h": 24},
+    {"id": "express", "type": "check", "text": "Express shipping", "x": 150, "y": 90, "w": 200, "h": 22},
+    {"id": "submit", "type": "button", "text": "Submit order", "x": 150, "y": 122, "w": 120, "h": 30},
+    {"id": "status", "type": "label", "text": "Status: waiting", "x": 20, "y": 164, "w": 460, "h": 22},
+    {"id": "strokes", "type": "label", "text": "Strokes: 0", "x": 20, "y": 196, "w": 200, "h": 22},
+    {"id": "canvas", "type": "canvas", "text": "Drawing canvas", "x": 20, "y": 222, "w": 460, "h": 190}
+  ],
+  "chaos": false,
+  "chaos_changes": {
+    "name_label": {"text": "Full name"},
+    "submit": {"text": "Place order", "x": 330}
+  }
+}

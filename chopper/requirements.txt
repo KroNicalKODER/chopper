@@ -1,0 +1,28 @@
+pywin32==312
+pywinauto==0.6.9
+pillow==13.0.0
+psutil==7.2.2
+mcp==2.3.0
+opentelemetry-api==1.46.2  # comes with mcp; older ones have a known security hole
+pydantic-settings==2.16.1
+# browser surface; uses installed Edge (CHOPPER_BROWSER_CHANNEL=msedge). For bundled Chromium:
+#   python -m playwright install chromium
+playwright==1.64.1
+websockets==17.4
+# Chop DB + vault (chopper/db, docs/DB.md D7)
+sqlalchemy==2.1.4
+alembic==1.20.0
+# redaction pipeline (chopper/core/redaction)
+presidio-analyzer==2.2.364
+spacy==3.8.16
+tiktoken==0.14.0
+wordfreq==3.1.1
+# documents: resumes and files for the user (surfaces/browser/documents.py)
+pypdf==6.21.4
+python-docx==1.2.0
+markdown-it-py==4.2.0
+jinja2==3.1.6
+# spaCy model (not on PyPI; install with: python -m spacy download en_core_web_lg):
+#   en-core-web-lg==3.8.0
+# tiktoken downloads the cl100k_base encoding on first use; set TIKTOKEN_CACHE_DIR to
+# a pre-populated dir for fully offline runs.

@@ -1,0 +1,16 @@
+name: draw
+title: Draw a picture
+description: Draw a picture with strokes on Chopper's canvas on a hidden desktop.
+inputs:
+  subject: {description: "What to draw"}
+sources:
+  - {name: Chopper canvas, url: "app://chopper.testapp --canvas", use: "launch_app python -m chopper.testapp --canvas on a hidden desktop"}
+tools:
+  prefer: [start_session, launch_app, find_elements, post_stroke, screenshot, end_session]
+  avoid: [browser_navigate, web_search, run_command]
+approve_words: []
+playbook: |
+  1. start_session, launch the canvas, read the canvas size from a refused out-of-bounds stroke (data.size).
+  2. Plan the picture as strokes (outline first, then details); each post_stroke is pixel-verified.
+  3. Record it with record_start if the user may want it again.
+flow: []

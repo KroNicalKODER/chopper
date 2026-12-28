@@ -1,0 +1,22 @@
+# local data: chopper.db is shareable only on purpose, vault.db never
+data/
+artifacts/
+logs/
+
+# launch videos and their drafts
+brag-output*/
+
+# environments, caches, tool binaries
+.venv/
+.*venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+chopper/build/
+.ipynb_checkpoints/
+notebooks/.tools/
+*.pdb
+
+# local editor/agent settings
+.claude/settings.local.json
+.continue/

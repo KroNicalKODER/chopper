@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "Chopper",
+  "version": "0.1.5",
+  "minimum_chrome_version": "125",
+  "description": "Lets the Chopper app on this computer work in its own group of tabs. You see every step and can stop it.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApHKSRTz0kMu8H4+IRfR+QRtl+2OFqId+ralLLcIQLJOVV2Xe70ujV7Xg8hwdu5doB+Qv7DpwWjnk+TYqNtZvtnmuFAzt5ZAjiBy4pLgEp3rBbdHJK7DY7Vs6SpQGxKuTLQxL82Nui2piyu29RKzlDgrCxJHz5U4YwATVhfnd6C4NaDkPHY3p9fT+ceQjQinK2EirL3L66v33LV0NdlfI2dhD88dL1nnxz8qyruTbvEu1JPam4csEveBNcIa2i1FcVrwGPYCaQfTdgGgBIcd1eQwzk821iLZHPWXTDBi7TuNj4B+a9DESfsiszb8bRPgQ6+oG8+ilGk+0rdT2HL8PVQIDAQAB",
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Chopper"
+  },
+  "icons": {
+    "16": "icon16.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "permissions": [
+    "alarms",
+    "debugger",
+    "nativeMessaging",
+    "scripting",
+    "storage",
+    "tabGroups"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ]
+}

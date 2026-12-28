@@ -1,0 +1,10 @@
+{
+  "title": "Chopper Canvas",
+  "size": [820, 640],
+  "controls": [
+    {"id": "strokes", "type": "label", "text": "Strokes: 0", "x": 20, "y": 12, "w": 200, "h": 22},
+    {"id": "canvas", "type": "canvas", "text": "Drawing canvas", "x": 20, "y": 40, "w": 760, "h": 540}
+  ],
+  "chaos": false,
+  "chaos_changes": {}
+}

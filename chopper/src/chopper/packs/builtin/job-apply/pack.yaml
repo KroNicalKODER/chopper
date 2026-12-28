@@ -1,0 +1,27 @@
+name: job-apply
+title: Apply to jobs
+description: Find jobs that fit the user's profile and apply, one worker per job; every final submit waits for the user.
+inputs:
+  role: {description: "Role or keywords to search, e.g. 'backend engineer python'"}
+  location: {description: "City or 'remote'", default: "India"}
+  max_jobs: {description: "Stop after this many applications", default: "5"}
+  source_url: {description: "Optional: a profile, post or job list to start from instead of searching", required: false}
+sources:
+  - {name: LinkedIn Jobs, url: "https://www.linkedin.com/jobs/", use: "Easy Apply jobs first; the user is logged in"}
+  - {name: Naukri, url: "https://www.naukri.com/", use: "Indian roles; apply on site"}
+  - {name: Wellfound, url: "https://wellfound.com/jobs", use: "startups"}
+  - {name: Indeed India, url: "https://in.indeed.com/", use: "broad listings"}
+  - {name: Company career pages, url: "https://www.google.com/search?q=careers", use: "only when a listing links there"}
+tools:
+  prefer: [read_profile, browser_navigate, find_elements, browser_read_text, browser_click, browser_type,
+           make_resume, browser_upload, ask_user, start_worker, wait_for_user_tasks]
+  avoid: [web_search]
+approve_words: ["submit application", "send application"]
+playbook: |
+  1. read_profile once; skip roles the answers rule out (internships, fresher-only, visa needs).
+  2. Search the sources in order; move to the next source only when one has no fitting jobs.
+  3. One start_worker per job, with the job URL and the facts it needs. Fill every field, then the final
+     submit becomes the user's approve task. Never retry a rejected submit.
+  4. Screening questions: answer from the profile answers; anything else goes to ask_user.
+  5. Report: company, role, link, state (submitted / waiting for approval / skipped and why).
+flow: []

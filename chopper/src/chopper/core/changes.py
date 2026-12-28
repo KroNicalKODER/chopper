@@ -1,0 +1,119 @@
+"""Waiting for something to happen instead of looking again and again: Windows wakes the waiting thread when a file in a folder
+changes or a process ends."""
+from __future__ import annotations
+
+import sys
+import threading
+import time
+from functools import cache
+from pathlib import Path
+from typing import Callable
+
+BROKEN_S = 0.5  # without the watcher (its folder was deleted): look this often after all
+
+
+class Signal:
+    """Counts changes. Read `n`, do the work, then wait(n): a change during the work is not missed."""
+
+    def __init__(self) -> None:
+        self.n, self.broken = 0, False
+        self._cond = threading.Condition()
+
+    def bump(self) -> None:
+        with self._cond:
+            self.n += 1
+            self._cond.notify_all()
+
+    def wait(self, seen: int, timeout: float) -> None:
+        with self._cond:
+            self._cond.wait_for(lambda: self.n != seen, timeout=max(0.0, min(timeout, BROKEN_S) if self.broken else timeout))
+
+
+def watch(folder: Path, changed: Callable[[str | None], None], ready: threading.Event | None = None) -> None:
+    """Call changed(relative path) for every file change below folder, None when some were missed. Blocks: own thread.
+    shortcut: Windows only; on Linux use inotify here (the app runs on Windows only for now)."""
+    import win32con
+    import win32file
+
+    folder.mkdir(parents=True, exist_ok=True)
+    handle = win32file.CreateFile(str(folder), 0x0001, win32con.FILE_SHARE_READ | win32con.FILE_SHARE_WRITE
+                                  | win32con.FILE_SHARE_DELETE, None, win32con.OPEN_EXISTING,
+                                  win32con.FILE_FLAG_BACKUP_SEMANTICS, None)
+    what = win32con.FILE_NOTIFY_CHANGE_FILE_NAME | win32con.FILE_NOTIFY_CHANGE_LAST_WRITE | win32con.FILE_NOTIFY_CHANGE_SIZE
+    if ready:
+        ready.set()
+    while True:
+        found = win32file.ReadDirectoryChangesW(handle, 64 * 1024, True, what, None, None)
+        for name in {n for _, n in found} or {None}:
+            changed(name.replace("\\", "/") if name else None)
+
+
+@cache
+def _signal(folder: Path) -> Signal:
+    sig, ready = Signal(), threading.Event()
+
+    def run() -> None:
+        try:
+            watch(folder, lambda _name: sig.bump(), ready)
+        except Exception as exc:
+            print(f"watching {folder.name} ended: {type(exc).__name__}: {exc}", file=sys.stderr)
+        sig.broken = True
+        ready.set()
+        sig.bump()
+
+    threading.Thread(target=run, daemon=True, name=f"chopper-watch-{folder.name}").start()
+    ready.wait(5)
+    return sig
+
+
+_LOCK = threading.Lock()
+
+
+def signal(folder: Path) -> Signal:
+    """One watcher per folder and process."""
+    with _LOCK:
+        return _signal(folder)
+
+
+_ENDING: set[int] = set()
+
+
+def when_ended(pid: int, call: Callable[[], None]) -> None:
+    """call() once the process has ended (Windows wakes the thread); a second request for the same pid is ignored."""
+    import psutil
+
+    if pid in _ENDING:
+        return
+    _ENDING.add(pid)
+
+    def run() -> None:
+        try:
+            psutil.Process(pid).wait()
+        except psutil.NoSuchProcess:
+            pass
+        except psutil.Error:
+            return  # not ours to wait for: the slow recheck finds out
+        finally:
+            _ENDING.discard(pid)
+        call()
+
+    threading.Thread(target=run, daemon=True, name=f"chopper-ends-{pid}").start()
+
+
+if __name__ == "__main__":  # self-check
+    import subprocess
+    import tempfile
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        s = signal(Path(d))
+        seen, t = s.n, time.monotonic()
+        threading.Timer(0.3, (Path(d) / "a.json").write_text, args=("x",)).start()
+        s.wait(seen, 5)
+        assert s.n != seen and time.monotonic() - t < 1.5
+        seen, t = s.n, time.monotonic()
+        s.wait(seen - 1, 5)  # a change that came before the wait
+        assert time.monotonic() - t < 0.2
+        gone = threading.Event()
+        when_ended(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(0.5)"]).pid, gone.set)
+        assert gone.wait(10)
+    print("ok")
