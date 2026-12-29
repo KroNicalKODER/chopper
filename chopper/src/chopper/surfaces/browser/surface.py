@@ -698,7 +698,10 @@ def _user_window(cdp) -> bool:
         return False
     try:
         wid = cdp.send("Browser.getWindowForTarget")["windowId"]
-        return cdp.send("Browser.getWindowBounds", {"windowId": wid})["bounds"]["windowState"] != "minimized"
+        state = cdp.send("Browser.getWindowBounds", {"windowId": wid})["bounds"]["windowState"]
+        # On a Mac a minimized window as large as the screen also says "maximized": not proof that the user has it up.
+        # shortcut: one they restored themselves at that size counts as put away, so its form asks first.
+        return state != "minimized" and not (state == "maximized" and sys.platform == "darwin")
     except Exception:
         return False
 

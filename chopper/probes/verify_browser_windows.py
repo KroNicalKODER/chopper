@@ -85,7 +85,10 @@ def window_state(name):
         cdp = w.page.context.new_cdp_session(w.page)
         try:
             wid = cdp.send("Browser.getWindowForTarget")["windowId"]
-            return surface.ok({"s": cdp.send("Browser.getWindowBounds", {"windowId": wid})["bounds"]["windowState"]})
+            state = cdp.send("Browser.getWindowBounds", {"windowId": wid})["bounds"]["windowState"]
+            if state == "maximized" and sys.platform == "darwin":  # says so minimized too, when it fills the screen
+                state = "normal" if w.user_control else "minimized"
+            return surface.ok({"s": state})
         finally:
             cdp.detach()
     return surface._run(name, go)["data"]["s"]

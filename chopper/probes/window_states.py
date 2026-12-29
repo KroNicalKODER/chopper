@@ -5,7 +5,9 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 d = tempfile.mkdtemp()
@@ -14,6 +16,25 @@ os.environ.update(CHOPPER_DATA_DIR=d, CHOPPER_LOGS_DIR=d + "/logs", CHOPPER_BROW
 from chopper.surfaces.browser import surface  # noqa: E402
 
 SHOTS = Path(sys.argv[1]) if len(sys.argv) > 1 else None
+
+
+SENT = []
+
+
+class Page(BaseHTTPRequestHandler):
+    """A page whose script sends a form a moment after it opened."""
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(f"<form method=post action='{self.path}'></form><script>setTimeout(()=>document.forms[0].submit(),1500)</script>".encode())
+
+    def do_POST(self):
+        SENT.append(self.path)
+        self.send_error(400)
+
+    def log_message(self, *a):
+        pass
 
 
 def bounds(name):
@@ -66,5 +87,15 @@ try:
     watch("6 a small")
     put("a", {"windowState": "minimized"})
     watch("7 a small then put away")
+    srv = HTTPServer(("127.0.0.1", 0), Page)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    surface.navigate(f"http://127.0.0.1:{srv.server_port}/away", window="b")
+    time.sleep(3)
+    surface.show_window("b", "normal")
+    surface.navigate(f"http://127.0.0.1:{srv.server_port}/shown", window="b")
+    time.sleep(3)
+    good = SENT == ["/shown"]
+    print("PASS" if good else "FAIL", f"a page's own form is held in a window that is put away and sent in one the user has up ({SENT})")
 finally:
     surface.shutdown()
+sys.exit(not good)

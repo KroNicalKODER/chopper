@@ -55,6 +55,7 @@ async def main():
                     await asyncio.sleep(0.25)
             await page.click("#nav-agents")
             await page.click("#connect")
+            await page.wait_for_selector("#connectpick option", state="attached")
             texts = {}
             for i in await page.locator("#connectpick option").evaluate_all("o=>o.map(x=>x.value)"):
                 await page.select_option("#connectpick", i)
