@@ -2,6 +2,7 @@
 Run: python probes/app_picture.py
 """
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -19,7 +20,14 @@ from chopper.surfaces.browser import surface  # noqa: E402
 
 app = subprocess.Popen([sys.executable, "-m", "chopper.viewer"])
 try:
-    time.sleep(6)
+    started = time.monotonic()
+    while time.monotonic() - started < 60:
+        try:
+            socket.create_connection(("127.0.0.1", 8831), 2).close()
+            break
+        except OSError:
+            time.sleep(0.2)
+    print(f"the app answered after {time.monotonic() - started:.1f} s")
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         page = browser.new_page(viewport={"width": 1400, "height": 850})

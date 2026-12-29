@@ -23,7 +23,9 @@ jobs:
         with:
           python-version: "3.13"
       - name: The Mac
-        run: sw_vers; uname -m; ls -d "/Applications/Google Chrome.app" || true
+        run: |
+          python -c "import socket, time; t = time.time(); socket.getfqdn('127.0.0.1'); print(f'looking up this computer took {time.time() - t:.1f} s')"
+          sw_vers; uname -m; ls -d "/Applications/Google Chrome.app" || true
       - name: Install the package
         run: |
           python -m pip wheel ./chopper --no-deps -q -w wheel

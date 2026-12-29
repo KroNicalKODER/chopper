@@ -11,6 +11,7 @@ import json
 import os
 import queue
 import re
+import socketserver
 import sqlite3
 import sys
 import threading
@@ -1021,6 +1022,13 @@ FONTS = PAGE.parent / "fonts"  # IBM Plex (SIL OFL 1.1), shipped so the page wor
 _FONT_RE = re.compile(r"[a-z0-9-]+\.woff2")
 
 
+class _Server(ThreadingHTTPServer):
+    def server_bind(self) -> None:
+        """Without the standard one's look-up of this computer's name: on a Mac it can take half a minute, and the page waits."""
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def main() -> None:
     ensure_dirs()
     if settings.HOST not in ("127.0.0.1", "localhost", "::1"):
@@ -1033,7 +1041,7 @@ def main() -> None:
     threading.Thread(target=_adopter, daemon=True, name="chopper-screen-adopter").start()
     threading.Thread(target=_task_notifier, daemon=True, name="chopper-task-notifier").start()
     threading.Thread(target=POOL.run, daemon=True, name="chopper-worker-pool").start()
-    httpd = ThreadingHTTPServer((settings.HOST, settings.PORT), Handler)
+    httpd = _Server((settings.HOST, settings.PORT), Handler)
     threading.Thread(target=HUB.run, daemon=True, name="chopper-push").start()
     for folder, changed in ((LOGS_DIR, _file_changed), (DATA_DIR, _data_changed)):
         threading.Thread(target=watch, args=(folder, changed), daemon=True, name="chopper-watch").start()

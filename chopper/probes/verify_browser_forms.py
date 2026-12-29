@@ -141,7 +141,7 @@ async def main():
               rec["data"]["params"] == ["move"] and reads == ["relocate", "stay", "REPLAY"])
 
         out = teach.start(url)
-        user(lambda p: (p.focus("#country"), p.keyboard.press("ArrowDown"), p.keyboard.press("ArrowDown")))
+        user(lambda p: (p.focus("#country"), p.keyboard.type("Mid")))
         user(lambda p: p.click("#remote"))
         user(lambda p: p.click("text=No"))  # the label: the radio's change is the step
         user(lambda p: (p.click("#notes"), p.keyboard.type("ok"), p.keyboard.press("Tab")))
