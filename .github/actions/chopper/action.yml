@@ -1,0 +1,25 @@
+name: Chopper from the pip package
+description: Installs it like a new user would and waits for the first start's downloads
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.13"
+    - shell: bash
+      run: |
+        python -m pip wheel ./chopper --no-deps -q -w wheel
+        python -m venv ~/chopper-venv
+        ~/chopper-venv/bin/pip install -q wheel/*.whl
+        echo "$HOME/chopper-venv/bin" >> "$GITHUB_PATH"
+    - shell: bash
+      run: |
+        python - <<'P'
+        import sys, time
+        from chopper.core import first_run
+        first_run.start()
+        while (s := first_run.status())["running"]:
+            time.sleep(2)
+        print(s)
+        sys.exit(bool(s["needed"] or s["error"]))
+        P

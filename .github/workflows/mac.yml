@@ -6,6 +6,10 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  PYTHONUNBUFFERED: "1"
+  PYTHONUTF8: "1"
+  CHOPPER_BROWSER_MODE: chromium
 concurrency:
   group: mac-test
   cancel-in-progress: true
@@ -13,37 +17,13 @@ jobs:
   mac:
     runs-on: macos-latest
     timeout-minutes: 40
-    env:
-      PYTHONUNBUFFERED: "1"
-      PYTHONUTF8: "1"
-      CHOPPER_BROWSER_MODE: chromium
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
       - name: The Mac
         run: |
-          python -c "import socket, time; t = time.time(); socket.getfqdn('127.0.0.1'); print(f'looking up this computer took {time.time() - t:.1f} s')"
           sw_vers; uname -m; ls -d "/Applications/Google Chrome.app" || true
-      - name: Install the package
-        run: |
-          python -m pip wheel ./chopper --no-deps -q -w wheel
-          python -m venv ~/chopper-venv
-          ~/chopper-venv/bin/pip install -q wheel/*.whl
-          echo "$HOME/chopper-venv/bin" >> "$GITHUB_PATH"
-      - name: First start (downloads the privacy model and the browser)
-        run: |
-          python - <<'P'
-          import sys, time
-          from chopper.core import first_run
-          first_run.start()
-          while (s := first_run.status())["running"]:
-              print(s["step"], s["done_mb"], "of", s["total_mb"], "MB")
-              time.sleep(5)
-          print(s)
-          sys.exit(bool(s["needed"] or s["error"]))
-          P
+      - name: Install and first start
+        uses: ./.github/actions/chopper
       - name: Ten steps, private Chromium, no window
         run: python chopper/probes/verify_any_system.py
       - name: Ten steps, Google Chrome in real windows
@@ -75,6 +55,59 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           name: pictures-and-logs
+          path: |
+            artifacts
+            *.log
+
+  # does Chopper itself make the Mac ask "Allow Python to find devices on local networks?"
+  popup:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/chopper
+      - name: Chopper alone, no test servers and no name look-up
+        run: |
+          mkdir -p shots; screencapture -x shots/1_before.png
+          python chopper/probes/mac_popup.py
+          screencapture -x shots/2_after_chopper.png
+      - name: For comparison, the look-up it no longer does
+        if: ${{ !cancelled() }}
+        run: |
+          python -c "import socket; socket.getfqdn('127.0.0.1')"
+          sleep 3; screencapture -x shots/3_after_look_up.png
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: popup
+          path: shots
+  more:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: windows
+            tests: silent_browser browser_windows downloads new_tabs one_window quick_click page_pictures
+          - part: app
+            tests: watch_speed multi_chat chop_chain web_search approval_news fast_mode other_ais connect_agent usage_notices any_file
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/chopper
+      - run: python -m playwright install chromium | tail -1
+      - name: Tests
+        run: |
+          bad=0
+          for t in ${{ matrix.tests }}; do
+            echo "=== $t"; python chopper/probes/verify_$t.py > "$t.log" 2>&1 || { bad=1; tail -25 "$t.log"; }
+            grep -E "^(PASS|FAIL)|[0-9]+/[0-9]+" "$t.log" || true
+          done
+          exit $bad
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: more-${{ matrix.part }}
           path: |
             artifacts
             *.log

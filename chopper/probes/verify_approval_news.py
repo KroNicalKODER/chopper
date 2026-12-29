@@ -37,7 +37,7 @@ async def call(s, name, **kw):
 async def hold(s, name):
     f = RUN / name
     f.write_text("x")
-    return f, await call(s, "run_command", argv=["cmd", "/c", "del", str(f)])
+    return f, await call(s, "run_command", argv=[*(["cmd", "/c", "del"] if sys.platform == "win32" else ["rm"]), str(f)])
 
 
 async def main():

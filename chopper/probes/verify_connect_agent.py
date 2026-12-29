@@ -87,7 +87,7 @@ async def main():
                     packs = await call("list_packs")
                     ran = await call("run_command", argv=[sys.executable, "-c", "print('hello')"])
                     check(f"3 a plain MCP client works with the copied text (started in {took:.1f} s)", packs["ok"] and ran["ok"])
-                    held = await call("run_command", argv=["cmd", "/c", "del", str(victim)])
+                    held = await call("run_command", argv=[*(["cmd", "/c", "del"] if sys.platform == "win32" else ["rm"]), str(victim)])
                     wait = asyncio.create_task(call("wait_for_user_tasks", timeout_s=30))
                     await page.click("#nav-tasks")
                     await page.locator("button:has-text('Approve'):visible").first.click(timeout=10000)

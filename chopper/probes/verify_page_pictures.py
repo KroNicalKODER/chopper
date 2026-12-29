@@ -171,7 +171,7 @@ async def main():
             check("10 removed in the app: asks again", tid(out) and pic is None)
 
             await call(s, "browser_navigate", url=a, window="four")
-            held, _ = await call(s, "run_command", argv=["cmd", "/c", "del", str(RUN / "nothing.txt")])
+            held, _ = await call(s, "run_command", argv=[*(["cmd", "/c", "del"] if sys.platform == "win32" else ["rm"]), str(RUN / "nothing.txt")])
             status, _ = api("POST", "/api/tasks/decide", {"id": tid(held), "decision": "always"})
             check("11 'always' is refused for an ordinary approval", tid(held) and status == 400)
             api("POST", "/api/tasks/decide", {"id": tid(held), "decision": "reject"})

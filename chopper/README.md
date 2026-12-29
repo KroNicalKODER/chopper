@@ -50,7 +50,7 @@ would reach the model.
 Windows-only code at load time; `surfaces/desktop` is Windows only. Elsewhere its tools are not registered, the playbook leaves them out, and a Chop or
 pack that needs them is refused before anything runs. OS differences live in `core/osys.py`, the vault's key store in `core/secretstore.py`.
 A pip copy keeps its data in the user's own folder, like an installed one (`core/paths.py`). Checks: `probes/verify_any_system.py`
-(runs on every system; Windows and Ubuntu 24.04 so far), `probes/verify_split.py` (simulated). Not yet run on a Mac.
+(runs on every system; passed on Windows, Ubuntu 24.04 and macOS 26), `probes/verify_split.py` (simulated).
 
 ## Installer (B20)
 
