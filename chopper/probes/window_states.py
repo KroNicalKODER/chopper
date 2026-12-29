@@ -7,12 +7,13 @@ import sys
 import tempfile
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 d = tempfile.mkdtemp()
-os.environ.update(CHOPPER_DATA_DIR=d, CHOPPER_LOGS_DIR=d + "/logs", CHOPPER_BROWSER_HEADLESS="false", CHOPPER_BROWSER_PERSISTENT="true",
+os.environ.update(CHOPPER_DATA_DIR=d, CHOPPER_LOGS_DIR=d + "/logs", CHOPPER_GUARD_ENABLED="true", CHOPPER_BROWSER_HEADLESS="false", CHOPPER_BROWSER_PERSISTENT="true",
                   CHOPPER_TASKS_OPEN_VIEWER="false", CHOPPER_SCREENS_HANDOVER="false")
+from chopper.core import usertasks  # noqa: E402
 from chopper.surfaces.browser import surface  # noqa: E402
 
 SHOTS = Path(sys.argv[1]) if len(sys.argv) > 1 else None
@@ -87,14 +88,24 @@ try:
     watch("6 a small")
     put("a", {"windowState": "minimized"})
     watch("7 a small then put away")
-    srv = HTTPServer(("127.0.0.1", 0), Page)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Page)  # one thread would wait for a connection the browser only keeps ready
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    surface.navigate(f"http://127.0.0.1:{srv.server_port}/away", window="b")
-    time.sleep(3)
+
+    def opened(path):
+        t0 = time.monotonic()
+        r = surface.navigate(f"http://127.0.0.1:{srv.server_port}{path}", window="b")
+        print(f"{path} opened: {r['ok']}, {time.monotonic() - t0:.1f} s", flush=True)
+        return r["ok"]
+
+    def until(cond):
+        end = time.monotonic() + 15
+        while not cond() and time.monotonic() < end:
+            time.sleep(0.1)
+        return cond()
+
+    good = opened("/away") and until(lambda: [t for t in usertasks.all_tasks() if t.kind == "review"]) and not SENT
     surface.show_window("b", "normal")
-    surface.navigate(f"http://127.0.0.1:{srv.server_port}/shown", window="b")
-    time.sleep(3)
-    good = SENT == ["/shown"]
+    good = bool(good and opened("/shown") and until(lambda: SENT) and SENT == ["/shown"])
     print("PASS" if good else "FAIL", f"a page's own form is held in a window that is put away and sent in one the user has up ({SENT})")
 finally:
     surface.shutdown()
