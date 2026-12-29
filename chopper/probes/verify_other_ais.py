@@ -11,12 +11,13 @@ import sys
 import time
 from pathlib import Path
 
+from stand_in import start_file
+
 RUN = Path(__file__).resolve().parents[2] / "artifacts" / time.strftime("%Y%m%d_%H%M%S_verify_other_ais")
 FAKE = RUN / "fake"
 FAKE.mkdir(parents=True)
 PORT = 8831
-CMD = RUN / "codex-acp.cmd"  # npm installs such a file too
-CMD.write_text(f'@"{sys.executable}" "{Path(__file__).parent / "fake_ai" / "fake_acp.py"}" %*\n', encoding="utf-8")
+CMD = start_file(RUN, "codex-acp", Path(__file__).parent / "fake_ai" / "fake_acp.py")
 os.environ.setdefault("CHOPPER_VIEWER_LOCK", "false")  # calls the app directly; the lock: verify_app_lock.py
 os.environ.update(CHOPPER_DB=str(RUN / "chopper.db"), CHOPPER_LOGS_DIR=str(RUN / "logs"), CHOPPER_AGENT_ADAPTER="stub",
                   CHOPPER_VIEWER_PORT=str(PORT), CHOPPER_TASKS_OPEN_VIEWER="false", FAKE_ACP_STATE=str(FAKE),

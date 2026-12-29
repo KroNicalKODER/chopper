@@ -11,6 +11,8 @@ import time
 import tomllib
 from pathlib import Path
 
+from stand_in import start_file
+
 RUN = Path(__file__).resolve().parents[2] / "artifacts" / time.strftime("%Y%m%d_%H%M%S_verify_connect_agent")
 RUN.mkdir(parents=True)
 PORT = 8837
@@ -101,7 +103,7 @@ async def main():
     empty, tools = RUN / "empty", RUN / "tools"
     empty.mkdir()
     tools.mkdir()
-    (tools / "gemini.cmd").write_text("@exit 0\n")
+    start_file(tools, "gemini")
     ext = {"PATHEXT": ".EXE;.CMD"}
     got = [starts(empty, **ext), starts(tools, **ext), starts(empty, "codex", **ext)]
     check(f"5 a chat starts with an AI that is installed; with none, the menu says the usual one is missing ({got})",

@@ -20,7 +20,6 @@ os.environ.update(CHOPPER_DB=str(RUN / "chopper.db"), CHOPPER_LOGS_DIR=str(RUN /
                   CHOPPER_TASKS_OPEN_VIEWER="false", CHOPPER_BROWSER_EXTENSION="false", CHOPPER_BROWSER_CHROME_PROFILE_DIR=str(PROFILE),
                   CHOPPER_BROWSER_MODE="chrome", CHOPPER_BROWSER_HEADLESS="false" if REAL else "true",
                   CHOPPER_BROWSER_PERSISTENT="true" if REAL else "false", CHOPPER_SCREENS_HANDOVER="true" if REAL else "false")
-from focus_watch import FocusWatch  # noqa: E402
 
 from chopper.core import privacy, usertasks  # noqa: E402
 from chopper.mcp.server import build_server  # noqa: E402
@@ -162,6 +161,8 @@ async def headless(s, base):
 
 
 async def real(s, base):
+    from focus_watch import FocusWatch  # Windows only, like this check
+
     with FocusWatch(str(PROFILE)) as focus:
         got = []
         for name, end in (("Plain new tab", "end"), ("Slow new tab", "slow"), ("Script opens a tab", "end"), ("Opens later", "deep"),

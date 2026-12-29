@@ -10,6 +10,8 @@ import sys
 import time
 from pathlib import Path
 
+from stand_in import start_file
+
 RUN = Path(__file__).resolve().parents[2] / "artifacts" / time.strftime("%Y%m%d_%H%M%S_verify_fast_mode")
 RUN.mkdir(parents=True)
 PORT = 8851
@@ -19,13 +21,15 @@ for line in sys.stdin:
     print(json.dumps({{"type": "system", "subtype": "init", "session_id": "s1"}}), flush=True)
     print(json.dumps({{"type": "result", "result": "", "total_cost_usd": 0.0, "num_turns": 1}}), flush=True)
 ''', encoding="utf-8")
-(RUN / "cli.cmd").write_text(f'@"{sys.executable}" "{RUN / "cli.py"}" %*\n', encoding="utf-8")
+CLI = start_file(RUN, "cli", RUN / "cli.py")
 os.environ.update(CHOPPER_VIEWER_LOCK="false", CHOPPER_DB=str(RUN / "chopper.db"), CHOPPER_LOGS_DIR=str(RUN / "logs"),
-                  CHOPPER_DATA_DIR=str(RUN / "data"), CHOPPER_AGENT_ADAPTER="agent-cli", CHOPPER_AGENT_CLI=str(RUN / "cli.cmd"),
+                  CHOPPER_DATA_DIR=str(RUN / "data"), CHOPPER_AGENT_ADAPTER="agent-cli", CHOPPER_AGENT_CLI=str(CLI),
                   CHOPPER_VIEWER_PORT=str(PORT), CHOPPER_TASKS_OPEN_VIEWER="false",
                   CHOPPER_BROWSER_HEADLESS="true", CHOPPER_BROWSER_PERSISTENT="false")
 
 from playwright.async_api import async_playwright  # noqa: E402
+
+from chopper.core.osys import kill_tree  # noqa: E402
 
 CHECKS = []
 
@@ -68,7 +72,7 @@ def start():
 
 
 def stop(p):
-    subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
+    kill_tree(p)
     p.wait()
 
 

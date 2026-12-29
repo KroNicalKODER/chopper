@@ -15,6 +15,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   mac:
+    if: ${{ !contains(github.event.head_commit.message, '[open questions]') }}
     runs-on: macos-latest
     timeout-minutes: 40
     steps:
@@ -62,7 +63,7 @@ jobs:
   # does Chopper itself make the Mac ask "Allow Python to find devices on local networks?"
   popup:
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/chopper
@@ -76,12 +77,32 @@ jobs:
         run: |
           python -c "import socket; socket.getfqdn('127.0.0.1')"
           sleep 3; screencapture -x shots/3_after_look_up.png
+      - name: Do windows that are put away stay away, private Chromium
+        if: ${{ !cancelled() }}
+        run: python -m playwright install chromium | tail -1; python chopper/probes/window_states.py shots/chromium
+      - name: The same with Google Chrome
+        if: ${{ !cancelled() }}
+        env:
+          CHOPPER_BROWSER_MODE: chrome
+        run: python chopper/probes/window_states.py shots/chrome
+      - name: Tests that had parts for Windows only
+        if: ${{ !cancelled() }}
+        run: |
+          bad=0
+          for t in fast_mode other_ais connect_agent new_tabs browser_windows; do
+            echo "=== $t"; python chopper/probes/verify_$t.py > "$t.log" 2>&1 || { bad=1; tail -25 "$t.log"; }
+            grep -E "^(PASS|FAIL)|[0-9]+/[0-9]+" "$t.log" || true
+          done
+          exit $bad
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
           name: popup
-          path: shots
+          path: |
+            shots
+            *.log
   more:
+    if: ${{ !contains(github.event.head_commit.message, '[open questions]') }}
     runs-on: macos-latest
     timeout-minutes: 45
     strategy:
