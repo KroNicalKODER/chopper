@@ -1,4 +1,4 @@
-"""Waiting for something to happen instead of looking again and again: Windows wakes the waiting thread when a file in a folder
+"""Waiting for something to happen instead of looking again and again: the system wakes the waiting thread when a file in a folder
 changes or a process ends."""
 from __future__ import annotations
 
@@ -30,8 +30,9 @@ class Signal:
 
 
 def watch(folder: Path, changed: Callable[[str | None], None], ready: threading.Event | None = None) -> None:
-    """Call changed(relative path) for every file change below folder, None when some were missed. Blocks: own thread.
-    shortcut: Windows only; on Linux use inotify here (the app runs on Windows only for now)."""
+    """Call changed(relative path) for every file change below folder, None when some were missed. Blocks: own thread."""
+    if sys.platform != "win32":
+        return _watch_elsewhere(folder, changed, ready)
     import win32con
     import win32file
 
@@ -46,6 +47,28 @@ def watch(folder: Path, changed: Callable[[str | None], None], ready: threading.
         found = win32file.ReadDirectoryChangesW(handle, 64 * 1024, True, what, None, None)
         for name in {n for _, n in found} or {None}:
             changed(name.replace("\\", "/") if name else None)
+
+
+def _watch_elsewhere(folder: Path, changed: Callable[[str | None], None], ready: threading.Event | None) -> None:
+    from watchdog.events import FileSystemEvent, FileSystemEventHandler
+    from watchdog.observers import Observer
+
+    folder.mkdir(parents=True, exist_ok=True)
+    folder = folder.resolve()  # macOS reports real paths (/private/var for /var)
+
+    class Handler(FileSystemEventHandler):
+        def on_any_event(self, event: FileSystemEvent) -> None:
+            if event.is_directory or event.event_type not in ("created", "modified", "moved", "deleted"):
+                return  # on Linux reading a file is an event too, and the reader would wake itself
+            for p in filter(None, (event.src_path, event.dest_path)):
+                changed(Path(p).relative_to(folder).as_posix() if Path(p).is_relative_to(folder) else None)
+
+    observer = Observer()
+    observer.schedule(Handler(), str(folder), recursive=True)
+    observer.start()
+    if ready:
+        ready.set()
+    observer.join()
 
 
 @cache
@@ -79,7 +102,7 @@ _ENDING: set[int] = set()
 
 
 def when_ended(pid: int, call: Callable[[], None]) -> None:
-    """call() once the process has ended (Windows wakes the thread); a second request for the same pid is ignored."""
+    """call() once the process has ended (the system wakes the thread); a second request for the same pid is ignored."""
     import psutil
 
     if pid in _ENDING:

@@ -84,6 +84,12 @@ class Redactor:
             self._fns.append(self._presidio_spans)
         except Exception as exc:
             if self.config.require_ner:
+                from .. import first_run
+                state = first_run.status()
+                if state["running"]:
+                    raise ChopperError(Code.INTERNAL, "Chopper is still getting ready (first start): "
+                                       f"{state['step'].lower()}, {state['done_mb']} of {state['total_mb']} MB. Nothing was "
+                                       "done; tell the user and try again in a minute")
                 raise ChopperError(
                     Code.INTERNAL,
                     "redaction NER backend unavailable; refusing to emit un-redacted output "

@@ -29,8 +29,18 @@ NO_TELEMETRY_ENV = {
 
 # Added to Playwright's defaults, which already disable background networking, component updates, sync, crash dumps
 # and field trials, and keep metrics local (--metrics-recording-only).
-# Never pass --disable-features here: Chromium keeps only the last one and would drop Playwright's privacy list.
-BROWSER_ARGS = ("--disable-domain-reliability", "--disable-crash-reporter", "--no-pings",
+# Chromium keeps only the last --disable-features, so this repeats the list of the pinned Playwright 1.64.1 (chromiumSwitches in its
+# coreBundle.js; take it over again when Playwright is updated) and adds the last name.
+_FEATURES_OFF = ("AvoidUnnecessaryBeforeUnloadCheckSync", "DestroyProfileOnBrowserClose", "DialMediaRouteProvider", "GlobalMediaControls",
+                 "HttpsUpgrades", "LensOverlay", "MediaRouter", "PaintHolding", "ThirdPartyStoragePartitioning",
+                 "BlockOriginHeaderModificationOnRedirect", "AvoidCorsURLLoaderRestartOnRedirect", "Translate", "AutoDeElevate", "OptimizationHints",
+                 "NetworkTimeServiceQuerying", "AimEnabled", "msForceBrowserSignIn", "msEdgeUpdateLaunchServicesPreferredVersion",
+                 "PreconnectToSearch")  # opened a connection to www.google.com at every start
+_NOWHERE = "http://127.0.0.1:9"
+BROWSER_ARGS = ("--disable-features=" + ",".join(_FEATURES_OFF),
+                # the browser's own sign-in check and component updates (2026-12-29); websites, also Google's, are not affected
+                f"--gaia-url={_NOWHERE}", f"--component-updater=url-source={_NOWHERE}",
+                "--disable-domain-reliability", "--disable-crash-reporter", "--no-pings",
                 # a minimized real window must keep rendering and running timers (live view, waits)
                 "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
                 "--disable-background-timer-throttling",

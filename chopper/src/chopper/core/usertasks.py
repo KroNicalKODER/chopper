@@ -15,7 +15,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Callable, Literal
+from typing import Any, Callable, Literal, TypeVar
 
 from pydantic import BaseModel, Field
 
@@ -23,6 +23,7 @@ from .changes import Signal, signal
 from .paths import LOGS_DIR
 from .settings import tasks_settings
 
+M = TypeVar("M", bound=BaseModel)
 TASK_DIR = LOGS_DIR / "tasks"
 Kind = Literal["login", "captcha", "review", "approve", "question", "file", "picture", "save_chop", "close_windows"]
 APP_KINDS = ("save_chop", "close_windows")  # asked when a job ends; the Chopper app acts on them, so the asker may be gone
@@ -72,15 +73,19 @@ def _write(path: Path, model: BaseModel) -> None:
             time.sleep(0.05)
 
 
-def _read(path: Path) -> UserTask | None:
-    for attempt in range(20):  # refused for a moment while another process replaces the file: the task is still there
+def read_file(path: Path, kind: type[M]) -> M | None:
+    for attempt in range(20):  # refused for a moment while another process replaces the file: it is still there
         try:
-            return UserTask.model_validate_json(path.read_text(encoding="utf-8"))
+            return kind.model_validate_json(path.read_text(encoding="utf-8"))
         except PermissionError:
             time.sleep(0.01 if attempt < 19 else 0)
         except (OSError, ValueError):
             return None
     return None
+
+
+def _read(path: Path) -> UserTask | None:
+    return read_file(path, UserTask)
 
 
 def get(task_id: str) -> UserTask | None:
@@ -356,5 +361,5 @@ def _open_viewer() -> None:
     except OSError:
         pass
     flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    subprocess.Popen([sys.executable, "-m", "chopper"], creationflags=flags, close_fds=True,
+    subprocess.Popen([sys.executable, "-m", "chopper"], creationflags=flags, close_fds=True, start_new_session=True,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

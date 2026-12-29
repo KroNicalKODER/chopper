@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from .paths import LOGS_DIR
 from .settings import agent_settings
+from .usertasks import read_file
 
 AGENT_DIR = LOGS_DIR / "agents"
 State = Literal["queued", "running", "waiting_user", "done", "stopped", "failed"]
@@ -59,20 +60,11 @@ def save(w: Worker) -> Worker:
 
 
 def get(worker_id: str) -> Worker | None:
-    try:
-        return Worker.model_validate_json(_path(worker_id).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    return read_file(_path(worker_id), Worker)
 
 
 def all_workers() -> list[Worker]:
-    out = []
-    for p in AGENT_DIR.glob("*.json"):
-        try:
-            out.append(Worker.model_validate_json(p.read_text(encoding="utf-8")))
-        except (OSError, ValueError):
-            continue
-    return sorted(out, key=lambda w: w.created)
+    return sorted(filter(None, (read_file(p, Worker) for p in AGENT_DIR.glob("*.json"))), key=lambda w: w.created)
 
 
 def request(title: str, task: str) -> Worker:

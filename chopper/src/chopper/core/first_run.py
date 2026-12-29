@@ -18,6 +18,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+from .osys import MAC, NO_WINDOW, WINDOWS, file_lock
 from .paths import INSTALLED, MODELS_DIR, WORKSPACE_ROOT
 from .redaction.config import RedactionConfig
 from .settings import browser_settings, first_run_settings
@@ -37,7 +38,8 @@ def _need_chromium() -> bool:
     import playwright
     listed = json.loads((Path(playwright.__file__).parent / "driver/package/browsers.json").read_text(encoding="utf-8"))
     revision = next(b["revision"] for b in listed["browsers"] if b["name"] == "chromium")
-    root = Path(os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or Path(os.environ["LOCALAPPDATA"]) / "ms-playwright")
+    cache = Path(os.environ["LOCALAPPDATA"]) if WINDOWS else Path.home() / ("Library/Caches" if MAC else ".cache")
+    root = Path(os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or cache / "ms-playwright")
     return not (root / f"chromium-{revision}" / "INSTALLATION_COMPLETE").exists()
 
 
@@ -70,18 +72,21 @@ def _model() -> None:
 
 def _chromium() -> None:
     out = subprocess.run([sys.executable, "-m", "playwright", "install", "--no-shell", "chromium"], capture_output=True,
-                         text=True, errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                         text=True, errors="replace", creationflags=NO_WINDOW)
     if out.returncode:
         raise RuntimeError(out.stderr.strip()[-300:] or f"exit code {out.returncode}")
 
 
 def _run() -> None:
     try:
-        for need, step, fetch in ((_need_model, "Downloading the privacy model", _model),
-                                  (_need_chromium, "Downloading the browser (Chromium)", _chromium)):
-            if need():
-                _state.update(step=step, done_mb=0, total_mb=0)
-                fetch()
+        # the app and an agent's server may both be started for the first time: one downloads, the other waits
+        with file_lock(MODELS_DIR.parent / "first_run.lock", first_run_settings().other_wait_s):
+            importlib.invalidate_caches()
+            for need, step, fetch in ((_need_model, "Downloading the privacy model", _model),
+                                      (_need_chromium, "Downloading the browser (Chromium)", _chromium)):
+                if need():
+                    _state.update(step=step, done_mb=0, total_mb=0)
+                    fetch()
     except Exception as exc:
         _state["error"] = f"{_state['step']} failed: {exc}"
     finally:

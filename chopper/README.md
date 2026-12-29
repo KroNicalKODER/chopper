@@ -44,6 +44,14 @@ The `chopper` server is registered for the agent host in the workspace root `.mc
 copy the same entry; adjust the venv path if the repo lives elsewhere. Do not register `@playwright/mcp` alongside it: its full, unredacted snapshots
 would reach the model.
 
+## One package for every OS (2026-12-29)
+
+`chopper-mcp` (pip; `pyproject.toml`, `PYPI.md` is its page) starts the MCP server, `chopper-app` the Chopper app. Browser, terminal, Chops and the app have no
+Windows-only code at load time; `surfaces/desktop` is Windows only. Elsewhere its tools are not registered, the playbook leaves them out, and a Chop or
+pack that needs them is refused before anything runs. OS differences live in `core/osys.py`, the vault's key store in `core/secretstore.py`.
+A pip copy keeps its data in the user's own folder, like an installed one (`core/paths.py`). Checks: `probes/verify_any_system.py`
+(runs on every system; Windows and Ubuntu 24.04 so far), `probes/verify_split.py` (simulated). Not yet run on a Mac.
+
 ## Installer (B20)
 
 `.\.venv\Scripts\python.exe installer\build.py` makes `../artifacts/installer/ChopperSetup-<version>.exe` (version from
@@ -175,8 +183,8 @@ messages, argv) is still redacted. Check it with `probes/redaction_eval.py`.
 
 ### Vault (B9, 2026-12-14)
 
-The Chopper app's **Vault** view saves the user's values (personal info, or passwords as `credential`) DPAPI-encrypted in
-`data/vault.db` (`db/vault_store.py`; `/api/vault` lists keys only, set/delete need the X-Chopper header). Agents call
+The Chopper app's **Vault** view saves the user's values (personal info, or passwords as `credential`) encrypted (DPAPI on Windows,
+the system's password store elsewhere) in `data/vault.db` (`db/vault_store.py`; `/api/vault` lists keys only, set/delete need the X-Chopper header). Agents call
 `list_vault_keys` and put `{{vault:<key>}}` in a text argument; the redactor resolves it in process, masks the value in
 every result (credentials as `{{SECRET_n}}`) and reloads the vault when it changes. Recorded steps keep the reference, so a
 replay works in any process. Check: `probes/verify_vault.py`.

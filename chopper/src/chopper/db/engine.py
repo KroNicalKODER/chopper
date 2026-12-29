@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import os
-from contextlib import contextmanager
 from pathlib import Path
 
 from alembic import command
@@ -10,6 +9,7 @@ from alembic.config import Config
 from sqlalchemy import Engine, MetaData, URL, create_engine, event
 from sqlalchemy.orm import sessionmaker
 
+from ..core.osys import file_lock
 from ..core.paths import CHOPPER_DB, VAULT_DB
 
 BUSY_TIMEOUT_MS = int(os.environ.get("CHOPPER_DB_BUSY_TIMEOUT_MS", "30000"))
@@ -36,29 +36,13 @@ def make_sessionmaker(engine: Engine) -> sessionmaker:
     return sessionmaker(engine, expire_on_commit=False)
 
 
-@contextmanager
-def _one_at_a_time(path: Path):
-    """The app and an agent's server often start together: only one may migrate a database, the other waits (about 10 s).
-    shortcut: Windows only; on Linux use fcntl.flock here."""
-    import msvcrt
-
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path.with_name(path.name + ".lock"), "ab") as f:
-        f.seek(0)
-        msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
-        try:
-            yield
-        finally:
-            f.seek(0)
-            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
-
-
 def upgrade(db: str = "chop", path: Path | None = None, revision: str = "head") -> None:
     """Migrate `db` ("chop" or "vault") to `revision`. Safe to call on every start."""
     cfg = Config()
     cfg.set_main_option("script_location", str(MIGRATIONS_DIR / db))
     cfg.attributes["db_path"] = path = path or DEFAULT_PATHS[db]
-    with _one_at_a_time(path):
+    # the app and an agent's server often start together: only one may migrate a database, the other waits
+    with file_lock(path.with_name(path.name + ".lock"), BUSY_TIMEOUT_MS / 1000):
         command.upgrade(cfg, revision)
 
 

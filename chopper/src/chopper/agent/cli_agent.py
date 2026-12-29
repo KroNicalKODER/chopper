@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from ..core.osys import NO_WINDOW, WINDOWS, kill_tree
 from ..core.paths import DATA_DIR, LOGS_DIR
 from ..core.settings import agent_settings
 from . import AgentEvent, EventLog, Metered, known_terms_file
@@ -44,7 +45,7 @@ def find_cli() -> str:
     if found:
         return found
     # shortcut: falls back to the VS Code extension's bundled CLI; set CHOPPER_AGENT_CLI on other setups
-    bundled = Path.home().glob(".vscode/extensions/anthropic.claude-code-*/resources/native-binary/claude.exe")
+    bundled = Path.home().glob(".vscode/extensions/anthropic.claude-code-*/resources/native-binary/claude" + (".exe" if WINDOWS else ""))
     ranked = sorted(bundled, key=lambda p: [int(x) for x in re.findall(r"\d+", p.parts[-4])])
     if not ranked:
         raise FileNotFoundError("agent CLI not found; set CHOPPER_AGENT_CLI")
@@ -87,7 +88,7 @@ class CliAgentAdapter(Metered):
         env = {**os.environ, "CHOPPER_REDACT_KNOWN_TERMS_FILE": str(known_terms_file()),  # its MCP server inherits it
                **self.extra_env}
         proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
-                                creationflags=subprocess.CREATE_NO_WINDOW)
+                                creationflags=NO_WINDOW)
         self._total_usd = 0.0
         _note(f"started pid {proc.pid}" + (f", resuming {self.session_id}" if self.session_id else ""))
         if self.session_id:
@@ -160,7 +161,7 @@ class CliAgentAdapter(Metered):
             proc.stdin.close()
             proc.wait(timeout=agent_settings().stop_wait_s)
         except (OSError, subprocess.TimeoutExpired):
-            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+            kill_tree(proc)
         self.busy = False
 
 

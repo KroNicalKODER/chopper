@@ -22,7 +22,7 @@ from ..core import clips, usertasks
 from ..core.settings import guard_settings, repair_settings, replay_settings, tasks_settings
 from ..db.store import ChopStore
 from .cards import browser_windows
-from .record import LEAF_NAME, name_mark, norm, param_names, portable, shown, target_key
+from .record import LEAF_NAME, at_home, name_mark, norm, param_names, portable, shown, target_key
 
 Tools = Mapping[str, Callable[..., dict[str, Any]]]
 UNCERTAIN_CODES = {Code.TIMEOUT, Code.SESSION, Code.PROTOCOL}  # a sending step that ended so may have sent (D34)
@@ -65,6 +65,8 @@ class _Run:
     def resolve(self, value: Any) -> Any:
         if isinstance(value, list):
             return [self.resolve(v) for v in value]
+        if isinstance(value, str):
+            return at_home(value)
         if not isinstance(value, dict):
             return value
         if "$bind" in value:
@@ -215,6 +217,10 @@ def replay(slug: str, store: ChopStore, tools: Tools, version_id: str | None = N
     if unknown:  # shortcut: placeholders only resolve in the server process that issued them; upgrade with $vault refs (B9)
         return err(Code.POLICY, "recorded inputs hold placeholders this server never issued; nothing was run",
                    {"placeholders": sorted(set(unknown))}, resolved_by="replay_precheck")
+
+    if missing := sorted({s.action for s in view.steps} - set(tools)):
+        return err(Code.POLICY, "this Chop uses desktop apps, which works on Windows only for now; nothing was run",
+                   {"not_available_here": missing}, resolved_by="replay_precheck")
 
     if window is not None and len(browser_windows(view.steps)) != 1:
         return err(Code.POLICY, "window works only for a Chop that uses one browser window; nothing was run")

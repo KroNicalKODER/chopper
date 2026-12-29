@@ -386,7 +386,7 @@ dialog.ask li.win span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-
   <section class="view" id="view-vault" hidden>
     <div class="vh"><h2>Vault</h2><span class="sub" id="vaultsub"></span></div>
     <div class="vb">
-      <p class="vnote">Saved on this computer, encrypted with your Windows login. Agents see only the key and use it as
+      <p class="vnote">Saved on this computer, encrypted for your user account. Agents see only the key and use it as
         <code>{{vault:key}}</code>; Chopper types the value itself. Values are never shown again.</p>
       <form id="vaultform" autocomplete="off">
         <label>Label<input id="vlabel" required maxlength="80" placeholder="LinkedIn password"></label>
@@ -467,7 +467,7 @@ dialog.ask li.win span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-
       <ul>
         <li>Chopper acts <b>as you</b> on sites where you are logged in. A mistake, or a page that misleads the agent, can affect your real accounts. Sending, buying and deleting wait for your approval, but Chopper cannot recognise every such button.</li>
         <li>Chrome will say the extension can read and change your data on all websites. It uses this only in its own tab group.</li>
-        <li>Other programs running under your Windows account could use the same connection.</li>
+        <li>Other programs running under your user account could use the same connection.</li>
         <li>Some sites forbid automation and may restrict your account.</li>
       </ul>
       <label class="risk"><input type="checkbox" id="extrisk"> I understand these risks</label>
@@ -622,7 +622,7 @@ function emptyGrid(){
   const pk=el('button','btn','Start a pack');pk.type='button';pk.onclick=()=>showView('view-packs');
   const t=el('button','btn q','Teach a task');t.type='button';t.onclick=()=>showView('view-teach');
   row.append(a,pk,t);
-  d.append(s,el('strong',null,'No screens yet'),el('span',null,'A hidden desktop or a browser window shows up here, live, when an agent or a replay opens one.'),row);
+  d.append(s,el('strong',null,'No screens yet'),el('span',null,'A browser window or (on Windows) a hidden desktop shows up here, live, when an agent or a replay opens one.'),row);
   p.appendChild(d);return p;
 }
 function render(){

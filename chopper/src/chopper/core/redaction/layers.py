@@ -440,7 +440,8 @@ def make_rarity_layer(min_len: int, max_cpt: float) -> Callable[[str], list[Span
 # --------------------------------------------------------------------------
 APP_ALLOW_LIST = ["Microsoft Edge", "Edge", "Outlook", "Microsoft Teams", "Teams", "Notepad", "PowerShell", "Windows", "Excel", "Excel Workbook",
                   "Microsoft Excel", "Microsoft Word",
-                  "Windows PowerShell", "Chrome", "Google Chrome", "Visual Studio Code", "Adobe Acrobat Reader"]
+                  "Windows PowerShell", "Chrome", "Google Chrome", "Visual Studio Code", "Adobe Acrobat Reader",
+                  "Linux", "GNU/Linux", "Ubuntu", "Debian", "Fedora", "macOS", "Darwin"]
 _ALL_CAPS_SNAKE = re.compile(r"[A-Z0-9]+(?:_[A-Z0-9]+)+")
 _DEFAULT_HOST = re.compile(r"(DESKTOP|LAPTOP|WIN)-[A-Z0-9]{5,}")
 _NER_BAD_CHARS = re.compile(r"[\d=_\\/@:;|<>{}\[\]#$%*+~]")

@@ -57,7 +57,7 @@ def register(server) -> None:
         engine.activate(pack)
         have = {c["slug"] for c in _store().list_chops()}
         missing = sorted(set(pack.chops()) - have)
-        return ok({**pack.model_dump(exclude={"flow"}, by_alias=True), "flow_chops": pack.chops(),
+        return ok({**pack.model_dump(exclude={"flow", "windows_only"}, by_alias=True), "flow_chops": pack.chops(),
                    "missing_chops": missing, "can_run_flow": bool(pack.flow) and not missing})
 
     @server.tool(

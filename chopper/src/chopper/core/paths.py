@@ -7,12 +7,27 @@ from pathlib import Path
 
 # src/chopper/core/paths.py -> chopper/ (package root dir holding pyproject)
 CHOPPER_DIR = Path(__file__).resolve().parents[3]
-INSTALLED = not (CHOPPER_DIR / "pyproject.toml").exists()  # the installer's copy (installer/), not a source checkout
+INSTALLED = not (CHOPPER_DIR / "pyproject.toml").exists()  # by pip or the installer, not a source checkout
+# the installer's copy (installer/) has a Python of its own; pip's shares one with other programs
+BUNDLED = INSTALLED and any(Path(sys.prefix).glob("python*._pth"))
+
+
+def _user_home() -> Path:
+    if sys.platform == "win32":
+        return Path(os.environ["LOCALAPPDATA"]) / "Chopper"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "Chopper"
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "chopper"
+
+
 WORKSPACE_ROOT = Path(os.environ.get("CHOPPER_HOME") or (
-    Path(os.environ["LOCALAPPDATA"]) / "Chopper" if INSTALLED else CHOPPER_DIR.parent)).resolve()  # data, logs, artifacts
-MODELS_DIR = Path(sys.prefix).parent / "chopper-models"  # installed copy only; on its sys.path (python*._pth)
-if INSTALLED:  # shipped, so redaction needs no download of its own
-    os.environ.setdefault("TIKTOKEN_CACHE_DIR", str(Path(sys.prefix).parent / "tiktoken"))
+    _user_home() if INSTALLED else CHOPPER_DIR.parent)).resolve()  # data, logs, artifacts
+_SHIPPED = Path(sys.prefix).parent if BUNDLED else WORKSPACE_ROOT
+MODELS_DIR = _SHIPPED / "chopper-models"  # downloaded on the first start (first_run.py); BUNDLED: on sys.path by python*._pth
+if INSTALLED:
+    os.environ.setdefault("TIKTOKEN_CACHE_DIR", str(_SHIPPED / "tiktoken"))  # the installer ships it filled
+    if not BUNDLED:
+        sys.path.append(str(MODELS_DIR))
 
 ARTIFACTS_DIR = Path(
     os.environ.get("CHOPPER_ARTIFACTS_DIR", str(WORKSPACE_ROOT / "artifacts"))

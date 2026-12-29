@@ -13,15 +13,15 @@ from typing import Any, Callable
 from pydantic import BaseModel
 
 from ..core import usertasks
-from ..core.errors import Code
+from ..core.errors import ChopperError, Code
 from ..core.redaction import get_redactor
 from ..core.redaction.boundary import redact_result
-from ..core.result import err, ok
+from ..core.result import err, err_from, ok
 from ..core.settings import agent_settings, replay_settings
 from ..db.store import SqliteChopStore
 from ..surfaces.browser import surface
 from ..surfaces.browser.surface import page_state
-from ..surfaces.desktop import session as sessions
+from ..surfaces.desktop import sessions
 from ..trajectory import cards, offer
 from ..trajectory import repair as repairs
 from ..trajectory import replay as replayer
@@ -52,6 +52,10 @@ class Recording:
 
             @functools.wraps(fn)
             def observed(*a: Any, **k: Any) -> dict[str, Any]:
+                try:
+                    get_redactor()  # before anything runs: without the privacy model no result could be returned
+                except ChopperError as exc:  # raised further on, the MCP library would hide the reason from the agent
+                    return err_from(exc)
                 replayer.expire(_store())
                 args = {n: v.model_dump() if isinstance(v, BaseModel) else v
                         for n, v in sig.bind(*a, **k).arguments.items()}

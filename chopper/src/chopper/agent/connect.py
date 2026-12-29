@@ -3,10 +3,9 @@ from __future__ import annotations
 
 import json
 import os
-import sys
-from pathlib import Path
 from typing import Any
 
+from ..core.osys import WINDOWS, python_exe
 from ..core.settings import tasks_settings
 from .catalog import SERVER
 
@@ -16,8 +15,8 @@ _SAME = ("CHOPPER_VIEWER_PORT", "CHOPPER_HOME", "CHOPPER_DATA_DIR", "CHOPPER_LOG
 
 
 def server_entry() -> dict[str, Any]:
-    """Started with this Chopper's own Python (python.exe: the app itself may run without a console in pythonw.exe)."""
-    return {"command": str(Path(sys.executable).with_name("python.exe")), "args": ["-m", "chopper.mcp.server"],
+    """Started with this Chopper's own Python."""
+    return {"command": python_exe(), "args": ["-m", "chopper.mcp.server"],
             "env": {"PYTHONUTF8": "1", **{k: os.environ[k] for k in _SAME if k in os.environ}}}
 
 
@@ -36,7 +35,7 @@ def _toml() -> str:
 
 def options() -> list[dict[str, str]]:
     std = _json()
-    return [{"id": i, "name": n, "where": w, "text": t} for i, n, w, t in (
+    return [{"id": i, "name": n, "where": w if WINDOWS else w.replace("%USERPROFILE%", "~").replace("\\", "/"), "text": t} for i, n, w, t in (
         ("claude-code", "Claude Code", ".mcp.json in your project's folder", std),
         ("codex", "OpenAI Codex", r"%USERPROFILE%\.codex\config.toml", _toml()),
         ("gemini", "Gemini CLI", r"%USERPROFILE%\.gemini\settings.json", std),

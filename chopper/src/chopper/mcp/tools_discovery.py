@@ -8,16 +8,20 @@ from __future__ import annotations
 import hashlib
 from typing import Any
 
-from ..core.discovery import DesktopTarget, DiscoverySurface, Target, engine
+from ..core.discovery import BrowserTarget, DesktopTarget, DiscoverySurface, Target, engine
 from ..core import guard
 from ..core.errors import ChopperError
 from ..core.redaction import get_redactor
 from ..core.redaction.boundary import redact_result
 from ..core.result import err
 from ..surfaces.browser.surface import BrowserDiscovery
-from ..surfaces.desktop import session as sessions
-from ..surfaces.desktop.protocol import Op
-from .tools_desktop import _call
+from ..surfaces.desktop import AVAILABLE as DESKTOP, sessions
+
+if DESKTOP:
+    from ..surfaces.desktop.protocol import Op
+    from .tools_desktop import _call
+else:
+    Target = BrowserTarget  # what the agent is told it can aim at
 
 
 class DesktopDiscovery:
@@ -46,10 +50,12 @@ class DesktopDiscovery:
         return out["data"]["hash"] if out.get("ok") else None
 
 
-SURFACES: dict[str, DiscoverySurface] = {"desktop": DesktopDiscovery(), "browser": BrowserDiscovery()}
+SURFACES: dict[str, DiscoverySurface] = {"browser": BrowserDiscovery(), **({"desktop": DesktopDiscovery()} if DESKTOP else {})}
 
-_TARGET_HELP = ('target is {"surface": "desktop", "session_id": ..., "hwnd": ...} for a window, or '
-                '{"surface": "browser", "window": "main"} for a browser window\'s page (open one with browser_navigate).')
+_TARGET_HELP = ('target is ' + ('{"surface": "desktop", "session_id": ..., "hwnd": ...} for a window, or ' if DESKTOP else "")
+                + '{"surface": "browser", "window": "main"} for a browser window\'s page (open one with browser_navigate).')
+_DESKTOP_HELP = ('Desktop actions (invoke, toggle, select, expand, value, realize) take {"ref": ...} as the '
+                 "query of invoke, select_item, toggle_control, set_value, post_text or set_control_text. ") if DESKTOP else ""
 
 
 def state_hash(session_ids: list[str], browser_windows: list[str]) -> str | None:
@@ -83,13 +89,12 @@ def register(server) -> None:
         description=(
             "Find UI elements by keywords on any surface. " + _TARGET_HELP + "\n"
             "Pass several keywords for what you are looking for (e.g. [\"downloads\", \"download\"]). "
-            "Chopper searches the whole tree in process (desktop: UIA incl. virtualized list items; "
+            "Chopper searches the whole tree in process (" + ("desktop: UIA incl. virtualized list items; " if DESKTOP else "") +
             "browser: accessibility snapshot) breadth-first and returns up to 5 matches per keyword, "
             "best first. Keywords with no match are omitted. Each match has a ref, its path from the "
             "root, the actions it supports and a score (100 = exact name). Page 1 stops early once a "
             "keyword has 3 exact, actionable matches; if 'more' lists a keyword, call again with page=2.\n"
-            "Desktop actions (invoke, toggle, select, expand, value, realize) take {\"ref\": ...} as the "
-            "query of invoke, select_item, toggle_control, set_value, post_text or set_control_text. "
+            + _DESKTOP_HELP +
             "Browser actions (click, type) are browser_click / browser_type with ref. A ref is checked "
             "against the live UI before acting; if it changed, the action fails and you should search "
             "again. Paths are redacted; placeholders like {{USERNAME_1}} can be used as keywords."

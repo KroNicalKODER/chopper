@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -53,9 +54,10 @@ class BrowserSettings(BaseSettings):
     wait_poll_s: float = 0.25
     quiet_s: float = 2.0  # browser_wait without text: unchanged this long = finished
     copy_idle_s: float = 60.0  # browser_copy_text gives up when nothing (new) shows for this long; wait_max_s in all
-    chrome_path: str = ""  # "" = the standard Program Files install
-    chrome_standard_paths: tuple[str, ...] = tuple(rf"{d}\Google\Chrome\Application\chrome.exe" for d in (
-        "%ProgramFiles%", "%ProgramFiles(x86)%", "%LocalAppData%"))
+    chrome_path: str = ""  # "" = the standard places
+    chrome_standard_paths: tuple[str, ...] = (*(rf"{d}\Google\Chrome\Application\chrome.exe" for d in (
+        "%ProgramFiles%", "%ProgramFiles(x86)%", "%LocalAppData%")),
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/opt/google/chrome/chrome")
     chrome_profile_dir: str = ""  # "" = data/chrome_profile (never the user's everyday Chrome profile)
     profile_dir: str = ""  # "" = data/browser_profile
     plain_start_s: float = 15.0  # how long the uncontrolled sign-in Chrome may take to start
@@ -91,6 +93,9 @@ class BrowserSettings(BaseSettings):
     def _no_chrome(self):
         if "mode" not in self.model_fields_set and self.find_chrome() is None:
             self.mode = "chromium"  # the default needs Google Chrome; an explicit choice still fails loudly
+        if "headless" not in self.model_fields_set and sys.platform == "linux" and not (
+                os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+            self.headless = True  # a server without a screen: no window can open
         return self
 
 
@@ -296,6 +301,7 @@ class FirstRunSettings(BaseSettings):
                       "en_core_web_lg-3.8.0-py3-none-any.whl")
     model_sha256: str = "293e9547a655b25499198ab15a525b05b9407a75f10255e405e8c3854329ab63"
     timeout_s: float = 30.0  # without any data arriving
+    other_wait_s: float = 3600.0  # while another Chopper process downloads the same
 
 
 @lru_cache

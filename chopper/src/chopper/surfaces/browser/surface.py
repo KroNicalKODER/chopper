@@ -129,7 +129,7 @@ def _profile_procs() -> list:
     out, needle = [], f"--user-data-dir={_profile()}"
     for p in psutil.process_iter(["name", "cmdline"]):
         try:
-            if (p.info["name"] or "").lower() == "chrome.exe" and needle in " ".join(p.info["cmdline"] or []):
+            if (p.info["name"] or "").lower() in ("chrome.exe", "chrome", "google chrome") and needle in " ".join(p.info["cmdline"] or []):
                 out.append(p)
         except psutil.Error:
             continue
@@ -203,7 +203,10 @@ def sign_in_done() -> dict[str, Any]:
     _PLAIN.clear()
     if main is None:
         return ok({"closed": True})
-    subprocess.run(["taskkill", "/PID", str(main.pid)], capture_output=True)  # WM_CLOSE: Chrome saves and quits
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/PID", str(main.pid)], capture_output=True)  # WM_CLOSE: Chrome saves and quits
+    else:
+        main.terminate()  # SIGTERM does the same there
     _wait_profile_free()
     return ok({"closed": True})
 
@@ -248,7 +251,7 @@ def _keep_saving(w: _Window) -> None:
 
 def _launch_opts() -> dict[str, Any]:
     cfg = browser_settings()
-    return dict(channel=cfg.channel or None, headless=cfg.headless,
+    return dict(channel=cfg.channel or ("chromium" if cfg.headless else None), headless=cfg.headless,
                 args=browser_args(cfg.edge_block_hosts if cfg.channel == "msedge" else ()))
 
 
@@ -742,6 +745,9 @@ def _page(w: _Window):
         raise
     except Exception as exc:  # a Playwright cannot restart on its own thread: the next browser_navigate gets a fresh one
         _drop_connection(w)
+        if "shared libraries" in str(exc) or "install-deps" in str(exc):  # a bare Linux; trying again would not help
+            raise ChopperError(Code.BROWSER, "the browser cannot start: this computer lacks system libraries it needs. Tell the user to run once: "
+                               f"sudo {sys.executable} -m playwright install-deps chromium") from exc
         raise ChopperError(Code.BROWSER, f"browser window '{w.name}' lost its browser; call browser_navigate again",
                            cause=f"{type(exc).__name__}: {exc}") from exc
     return w.page

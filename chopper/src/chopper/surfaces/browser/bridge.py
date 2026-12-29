@@ -12,6 +12,7 @@ import itertools
 import json
 import os
 import secrets
+import shlex
 import struct
 import subprocess
 import sys
@@ -22,6 +23,7 @@ from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 
+from ...core.osys import NO_WINDOW, WINDOWS, python_exe
 from ...core.paths import ARTIFACTS_DIR, DATA_DIR, LOGS_DIR
 from ...core.settings import browser_settings
 
@@ -31,6 +33,8 @@ EXTENSION_DIR = Path(__file__).resolve().parents[2] / "extension"
 HOME = DATA_DIR / "extension"
 INFO = HOME / "bridge.json"
 ACCEPTED = HOME / "accepted.json"  # the user read the risks and turned it on in the Chopper app
+_HOSTS = {"darwin": ("Library/Application Support/Google/Chrome", "Library/Application Support/Chromium"),
+          "linux": (".config/google-chrome", ".config/chromium")}  # where the browsers look for native hosts; Windows: registry
 _REG = tuple(rf"HKCU\Software\{b}\NativeMessagingHosts\{HOST_NAME}" for b in (r"Google\Chrome", "Chromium"))
 _MAX_TO_CHROME = 1024 * 1024  # Chrome's limit for one message from a native host
 
@@ -60,6 +64,10 @@ def close_tab(key: str) -> bool:
     return bool((_ask(f"close/{key}") or {}).get("closed"))
 
 
+def _host_files() -> list[Path]:
+    return [Path.home() / d / "NativeMessagingHosts" / f"{HOST_NAME}.json" for d in _HOSTS.get(sys.platform, ())]
+
+
 def register() -> None:
     """Let Chrome start this bridge for Chopper's extension (current user only). reg.exe: the Store's Python writes its
     registry changes to a private copy Chrome does not see."""
@@ -67,18 +75,25 @@ def register() -> None:
     esc = lambda v: str(v).replace("%", "%%")  # noqa: E731
     env = {"CHOPPER_DATA_DIR": DATA_DIR, "CHOPPER_LOGS_DIR": LOGS_DIR, "CHOPPER_ARTIFACTS_DIR": ARTIFACTS_DIR,
            "PYTHONUTF8": "1", **({"PYTHONPATH": p} if (p := os.environ.get("PYTHONPATH")) else {})}
-    python = Path(sys.executable).with_name("python.exe")
-    bat = HOME / "bridge.bat"
-    bat.write_text("@echo off\n" + "".join(f'set "{k}={esc(v)}"\n' for k, v in env.items())
-                   + f'"{esc(python)}" -m chopper.surfaces.browser.bridge\n', encoding="utf-8")
+    start = HOME / ("bridge.bat" if WINDOWS else "bridge.sh")
+    if WINDOWS:
+        start.write_text("@echo off\n" + "".join(f'set "{k}={esc(v)}"\n' for k, v in env.items())
+                         + f'"{esc(python_exe())}" -m chopper.surfaces.browser.bridge\n', encoding="utf-8")
+    else:
+        start.write_text("#!/bin/sh\n" + "".join(f"export {k}={shlex.quote(str(v))}\n" for k, v in env.items())
+                         + f"exec {shlex.quote(python_exe())} -m chopper.surfaces.browser.bridge\n", encoding="utf-8")
+        start.chmod(0o700)
     manifest = HOME / f"{HOST_NAME}.json"
-    manifest.write_text(json.dumps({"name": HOST_NAME, "description": "Chopper", "path": str(bat), "type": "stdio",
+    manifest.write_text(json.dumps({"name": HOST_NAME, "description": "Chopper", "path": str(start), "type": "stdio",
                                     "allowed_origins": [f"chrome-extension://{i}/" for i in
                                                         (EXTENSION_ID, *browser_settings().extension_ids)]}, indent=2),
                         encoding="utf-8")
-    for key in _REG:
+    for key in _REG if WINDOWS else ():
         subprocess.run(["reg", "add", key, "/ve", "/t", "REG_SZ", "/d", str(manifest), "/f"], check=True,
-                       capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+                       capture_output=True, creationflags=NO_WINDOW)
+    for f in _host_files():
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(manifest.read_text(encoding="utf-8"), encoding="utf-8")
 
 
 def enable() -> None:
@@ -93,15 +108,20 @@ def disable() -> None:
 
 
 def registered() -> bool:
+    if not WINDOWS:
+        f = _host_files()[0]
+        return f.exists() and json.loads(f.read_text(encoding="utf-8")).get("path") == str(HOME / "bridge.sh")
     out = subprocess.run(["reg", "query", _REG[0], "/ve"], capture_output=True, text=True, errors="replace",
-                         creationflags=subprocess.CREATE_NO_WINDOW)
+                         creationflags=NO_WINDOW)
     return str(HOME / f"{HOST_NAME}.json").lower() in out.stdout.lower()
 
 
 def unregister() -> None:
     if registered():  # another copy of Chopper may have taken it over
-        for key in _REG:
-            subprocess.run(["reg", "delete", key, "/f"], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        for key in _REG if WINDOWS else ():
+            subprocess.run(["reg", "delete", key, "/f"], capture_output=True, creationflags=NO_WINDOW)
+        for f in _host_files():
+            f.unlink(missing_ok=True)
 
 
 # -- the bridge process ------------------------------------------------------------

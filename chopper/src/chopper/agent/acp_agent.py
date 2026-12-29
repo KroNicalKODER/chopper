@@ -15,6 +15,7 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from pathlib import Path
 from typing import Any
 
+from ..core.osys import NO_WINDOW, kill_tree
 from ..core.paths import LOGS_DIR
 from ..core.settings import agent_settings
 from . import AgentEvent, EventLog, Metered, known_terms_file
@@ -182,7 +183,7 @@ class AcpAdapter(Metered):
             self._proc = None
         self.log.add("notice", text=f"{self.ai.name} used a tool of its own instead of Chopper's, so Chopper stopped it. "
                                     "Chopper cannot undo what that tool did.")
-        _kill(proc)
+        kill_tree(proc)
 
     def _flush(self) -> None:
         text, self._text = "".join(self._text).strip(), []
@@ -210,11 +211,11 @@ class AcpAdapter(Metered):
         with open(LOGS_DIR / "agent_cli.log", "ab") as log:
             if self.ai.setup and subprocess.run([command, *self.ai.setup], cwd=home, env=env, stdin=subprocess.DEVNULL,
                                                 stdout=log, stderr=log, timeout=agent_settings().start_timeout_s,
-                                                creationflags=subprocess.CREATE_NO_WINDOW).returncode:
+                                                creationflags=NO_WINDOW).returncode:
                 raise AcpError(f"{self.ai.name} did not accept its privacy setting, so it was not started")
             self._forget()
             self._proc = proc = subprocess.Popen([command, *self.ai.args], cwd=home, env=env, stdin=subprocess.PIPE,
-                                                 stdout=subprocess.PIPE, stderr=log, creationflags=subprocess.CREATE_NO_WINDOW)
+                                                 stdout=subprocess.PIPE, stderr=log, creationflags=NO_WINDOW)
         _note(f"{self.ai.id} started pid {proc.pid}")
         threading.Thread(target=self._read, args=(proc, self._replies), daemon=True, name="chopper-agent-reader").start()
         self._agent = self._call("initialize", {
@@ -289,7 +290,7 @@ class AcpAdapter(Metered):
         if self.ai.login:
             self.ai.home.mkdir(parents=True, exist_ok=True)
             subprocess.Popen([command, *self.ai.login], cwd=self.ai.home, env=self._env(),
-                             creationflags=subprocess.CREATE_NEW_CONSOLE)
+                             creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
             self.stop()  # it reads the sign-in when it starts
             self.log.add("notice", text="Sign in in the window that opened, then send your message again.")
             return
@@ -323,12 +324,8 @@ class AcpAdapter(Metered):
             proc.stdin.close()
             proc.wait(timeout=agent_settings().stop_wait_s)
         except (OSError, ValueError, subprocess.TimeoutExpired):
-            _kill(proc)
+            kill_tree(proc)
         self._proc = None
-
-
-def _kill(proc: subprocess.Popen) -> None:
-    subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
 
 
 def _result_text(call: dict[str, Any]) -> str:

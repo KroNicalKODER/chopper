@@ -7,6 +7,7 @@ Run-specific identities are replaced by markers so a later run can re-resolve th
                                                     + "name": {"$param"} when its name is a param's example value
                                                     + "mark" when its name was hidden (see portable)
   {"$param": "name"}                                an input equal to a param's example value, given at replay
+  "{{chopper:home}}" inside a text                  this user's home folder: its name is hidden, and differs on another PC
 """
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ import hmac
 import re
 import secrets
 import threading
+from pathlib import Path
 from typing import Any
 
 from ..core.paths import DATA_DIR
@@ -117,10 +119,28 @@ def name_mark(path: str) -> str | None:
     return None if _PLACEHOLDER.search(leaf) else hmac.new(_name_key(), norm(leaf).encode(), "sha256").hexdigest()[:24]
 
 
+HOME = "{{chopper:home}}"
+
+
+def _home_marked(text: str) -> str:
+    home = str(Path.home())
+    if Path.home().parent.name.casefold() not in text.casefold():
+        return text
+    for h in {home, home.replace("\\", "/")}:
+        text = re.sub(re.escape(get_redactor().redact(h) or h) + r"(?![^\\/\s'\"])", lambda _: HOME, text, flags=re.IGNORECASE)
+    return text
+
+
+def at_home(text: str) -> str:
+    return text.replace(HOME, str(Path.home()))
+
+
 def portable(value: Any) -> Any:
     """Only the process that hid a name knows its number: keep {{TYPE}} and the name's mark, and look for the element by its kind."""
     if isinstance(value, list):
         return [portable(v) for v in value]
+    if isinstance(value, str):
+        return _home_marked(value)
     if not isinstance(value, dict):
         return value
     out = {k: portable(v) for k, v in value.items()}

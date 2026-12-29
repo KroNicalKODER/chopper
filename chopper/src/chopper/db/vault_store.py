@@ -1,5 +1,5 @@
 """Vault writer (DB.md D9-D11, D30). Called only by the Chopper app's Vault view, never by an agent tool.
-Values go in DPAPI-encrypted and never come back out of here; reading values is core/redaction/vault.py's job."""
+Values go in as core/secretstore.py says and never come back out of here; reading values is core/redaction/vault.py's job."""
 from __future__ import annotations
 
 import re
@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import select
 
 from ..core.paths import VAULT_DB
+from ..core.secretstore import forget, seal
 from .engine import make_engine, make_sessionmaker, upgrade
 from .vault_models import VaultItem
 
@@ -20,11 +21,6 @@ MAX_VALUE = 4096
 def _session(path: Path):
     upgrade("vault", path)
     return make_sessionmaker(make_engine(path))()
-
-
-def _encrypt(value: str) -> bytes:
-    import win32crypt
-    return win32crypt.CryptProtectData(value.encode("utf-8"), "chopper-vault", None, None, None, 0)
 
 
 def list_items(path: Path = VAULT_DB) -> list[dict[str, Any]]:
@@ -44,9 +40,13 @@ def set_item(key: str, label: str, category: str, value: str, path: Path = VAULT
     with _session(path) as s, s.begin():
         item = s.scalar(select(VaultItem).where(VaultItem.key == key))
         if item is None:
-            s.add(VaultItem(key=key, label=label.strip() or key, category=category, ciphertext=_encrypt(value)))
+            s.add(VaultItem(key=key, label=label.strip() or key, category=category, ciphertext=seal(value)))
+            old = None
         else:
-            item.label, item.category, item.ciphertext = label.strip() or key, category, _encrypt(value)
+            old = item.ciphertext
+            item.label, item.category, item.ciphertext = label.strip() or key, category, seal(value)
+    if old:
+        forget(old)
 
 
 def delete_item(key: str, path: Path = VAULT_DB) -> bool:
@@ -54,4 +54,6 @@ def delete_item(key: str, path: Path = VAULT_DB) -> bool:
         item = s.scalar(select(VaultItem).where(VaultItem.key == key))
         if item is not None:
             s.delete(item)
-        return item is not None
+    if item is not None:
+        forget(item.ciphertext)
+    return item is not None

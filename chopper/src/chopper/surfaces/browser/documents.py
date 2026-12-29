@@ -107,7 +107,9 @@ def _render(html: str, dest: Path) -> int:
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw:  # a private headless browser: page.pdf needs headless, nothing is shared or kept
-        browser = pw.chromium.launch(headless=True, args=browser_args(()))
+        chrome = browser_settings().find_chrome() if browser_settings().mode == "chrome" else None  # then no Chromium was downloaded
+        browser = pw.chromium.launch(headless=True, args=browser_args(()), executable_path=chrome,
+                                     channel=None if chrome else "chromium")  # "chromium": or it wants a second, headless-only download
         try:
             page = browser.new_page()
             page.set_content(html, wait_until="load")

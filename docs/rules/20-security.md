@@ -7,6 +7,7 @@
   (`list_vault_keys`) and type a value with `{{vault:<key>}}`, resolved in process; trajectories keep the reference.
   An agent must never ask the user for a password in chat. Not covered: screenshots taken after a value is typed into a
   visible field, and programs running as the same Windows user (DPAPI does not stop them).
+  Outside Windows (2026-12-29, DB.md D42) the values go to the system's password store (Keychain, Secret Service); without one, saving is refused, never plain text.
 - Pass secrets only at runtime through short-lived references/handles.
 - User personal info lives only in the local vault (`data/vault.db`, see `docs/DB.md` D9–D11). Models, agents, MCP tool results, logs, and evidence see vault keys and never the values. Values are resolved in-process at the surface boundary and redacted from everything returned or stored. No tool may read or write vault values on an agent's behalf.
 - Approvals are the user's (2026-12-20, B10, DB.md D31): flagged commands (install, elevation, deletion, system change), installer launches and a live-desktop session become approve tasks in the Chopper app showing the command, risk and rules; the agent has no `approved` flag and a "yes" in chat approves nothing. Every Approve/Reject is written to `audit_event`. Not covered: `repair_apply`'s `user_approved` (still the agent's flag after asking).
@@ -72,3 +73,5 @@
   PowerShell, which nobody can read. Before, such inline code ran without asking. Not covered: code in a script file, code that disguises itself, overwriting a file.
   Later the same day: `git clean` counts as deleting; `setx`, `Set-ExecutionPolicy` and service changes as system changes; reading (`reg query`, `pip list`, `schtasks /query`) does not ask.
   Closing programs (`taskkill`, `Stop-Process`, `kill`) and publishing (`git push`, `gh pr create`, `npm publish`, sending mail from PowerShell) ask too. Not covered: the same from a script file.
+- Commands on Mac and Linux (2026-12-29, simulated only): sudo/su, package managers, `find -delete`, `dd`, services, `curl | sh` and the like ask as their Windows counterparts do. New rule
+  `live_screen` on every OS: programs that work the user's own screen (`osascript`, `xdotool`, ...) ask. Not covered: the same from a script file; no hidden desktops there.

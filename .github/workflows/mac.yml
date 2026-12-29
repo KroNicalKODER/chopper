@@ -1,0 +1,78 @@
+# Chopper on a Mac from GitHub, installed from the pip package like a new user would. Starts on a push to mac-test.
+name: Mac test
+on:
+  push:
+    branches: [mac-test]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mac-test
+  cancel-in-progress: true
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    env:
+      PYTHONUNBUFFERED: "1"
+      PYTHONUTF8: "1"
+      CHOPPER_BROWSER_MODE: chromium
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: The Mac
+        run: sw_vers; uname -m; ls -d "/Applications/Google Chrome.app" || true
+      - name: Install the package
+        run: |
+          python -m pip wheel ./chopper --no-deps -q -w wheel
+          python -m venv ~/chopper-venv
+          ~/chopper-venv/bin/pip install -q wheel/*.whl
+          echo "$HOME/chopper-venv/bin" >> "$GITHUB_PATH"
+      - name: First start (downloads the privacy model and the browser)
+        run: |
+          python - <<'P'
+          import sys, time
+          from chopper.core import first_run
+          first_run.start()
+          while (s := first_run.status())["running"]:
+              print(s["step"], s["done_mb"], "of", s["total_mb"], "MB")
+              time.sleep(5)
+          print(s)
+          sys.exit(bool(s["needed"] or s["error"]))
+          P
+      - name: Ten steps, private Chromium, no window
+        run: python chopper/probes/verify_any_system.py
+      - name: Ten steps, Google Chrome in real windows
+        if: ${{ !cancelled() }}
+        env:
+          CHOPPER_BROWSER_MODE: chrome
+          CHOPPER_BROWSER_PERSISTENT: "true"
+          CHOPPER_BROWSER_HEADLESS: "false"
+        run: python chopper/probes/verify_any_system.py
+      - name: The browser the older tests start themselves
+        if: ${{ !cancelled() }}
+        run: python -m playwright install --only-shell chromium | tail -1
+      - name: Vault with the Keychain
+        if: ${{ !cancelled() }}
+        run: python chopper/probes/verify_vault.py
+      - name: Older tests
+        if: ${{ !cancelled() }}
+        run: |
+          bad=0
+          for t in wakeups browser_read_text browser_forms teach resume_upload uncertain_steps label_beside; do
+            echo "=== $t"; python chopper/probes/verify_$t.py > "$t.log" 2>&1 || { bad=1; tail -25 "$t.log"; }
+            grep -E "^FAIL|[0-9]+/[0-9]+" "$t.log" | tail -5 || true
+          done
+          exit $bad
+      - name: Pictures
+        if: ${{ !cancelled() }}
+        run: python chopper/probes/app_picture.py; screencapture -x artifacts/mac_screen.png || true
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures-and-logs
+          path: |
+            artifacts
+            *.log

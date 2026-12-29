@@ -14,6 +14,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..core import guard
+from ..core.osys import WINDOWS
 from ..core.paths import DATA_DIR, LOGS_DIR
 from ..core.settings import packs_settings
 
@@ -99,6 +100,7 @@ class Pack(BaseModel):
     approve_words: list[str] = []  # extra guard words while this pack is open (tightens only)
     playbook: str = ""
     flow: list[Step] = []
+    windows_only: bool = False
 
     def chops(self, steps: list[Step] | None = None) -> list[str]:
         out = []
@@ -112,7 +114,8 @@ def load_all() -> dict[str, Pack]:
     for d in (*packs_settings().dirs, BUILTIN):
         for f in sorted(Path(d).glob("*/pack.yaml")):
             p = Pack.model_validate(yaml.safe_load(f.read_text(encoding="utf-8")))
-            packs.setdefault(p.name, p)
+            if WINDOWS or not p.windows_only:
+                packs.setdefault(p.name, p)
     return packs
 
 

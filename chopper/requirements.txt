@@ -1,9 +1,12 @@
-pywin32==312
-pywinauto==0.6.9
+pywin32==312; sys_platform == 'win32'
+pywinauto==0.6.9; sys_platform == 'win32'
+watchdog==7.1.1; sys_platform != 'win32'
+keyring==25.7.0; sys_platform != 'win32'
 pillow==13.0.0
 psutil==7.2.2
 mcp==2.3.0
 opentelemetry-api==1.46.2  # comes with mcp; older ones have a known security hole
+pyyaml==6.0.3
 pydantic-settings==2.16.1
 # browser surface; uses installed Edge (CHOPPER_BROWSER_CHANNEL=msedge). For bundled Chromium:
 #   python -m playwright install chromium

@@ -26,3 +26,4 @@ playbook: |
   5. Verify each install (`<tool> --version` or `winget list --id <id>`), stop at the first failure and report its output.
   6. End with a table (item, result, version, note) and make_document when the user wants a file for IT.
 flow: []
+windows_only: true

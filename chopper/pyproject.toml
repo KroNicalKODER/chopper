@@ -1,19 +1,28 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "chopper"
+name = "chopper-mcp"  # "chopper" is taken on PyPI; the import name stays chopper
 version = "0.1.1"
-description = "Chopper desktop + browser + terminal automation engine and MCP server"
+description = "Browser, terminal and (on Windows) desktop automation for AI agents over MCP: record once, replay without AI"
+readme = "PYPI.md"
 requires-python = ">=3.11"
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+classifiers = ["Development Status :: 3 - Alpha", "Operating System :: Microsoft :: Windows", "Operating System :: MacOS",
+               "Operating System :: POSIX :: Linux", "Programming Language :: Python :: 3"]
+keywords = ["mcp", "automation", "browser", "rpa", "ai-agents"]
 dependencies = [
-    "pywin32",
-    "pywinauto",
-    "pillow>=13.0.0",
+    "pywin32==312; sys_platform == 'win32'",
+    "pywinauto==0.6.9; sys_platform == 'win32'",
+    "watchdog==7.1.1; sys_platform != 'win32'",  # file changes (core/changes.py)
+    "keyring==25.7.0; sys_platform != 'win32'",  # the vault's values (core/secretstore.py)
+    "pillow==13.0.0",
     "psutil==7.2.2",
-    "mcp",
+    "mcp==2.3.0",
+    "opentelemetry-api==1.46.2",  # comes with mcp; older ones have a known security hole
+    "pyyaml==6.0.3",
     "pydantic-settings==2.16.1",
     "playwright==1.64.1",
     "websockets==17.4",
@@ -35,6 +44,11 @@ dependencies = [
 
 [project.scripts]
 chopper-mcp = "chopper.mcp.server:main"
+chopper-app = "chopper.__main__:run"
+
+[project.urls]
+Homepage = "https://kronicalkoder.github.io/chopper/"
+Source = "https://github.com/KroNicalKODER/chopper"
 
 [tool.setuptools.packages.find]
 where = ["src"]

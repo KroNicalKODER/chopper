@@ -7,10 +7,9 @@ import subprocess
 import threading
 from typing import Any
 
-import psutil
-
 from ...core.errors import ChopperError, Code
 from ...core import eventlog
+from ...core.osys import kill_tree
 from ...core.redaction import get_redactor
 from ...core.result import err, ok
 from . import policy
@@ -43,20 +42,6 @@ def approval_details(what: str, safe_argv: list[str], verdict: dict[str, Any],
     return {"reason": approval_reason(what, verdict), "screen": screen or f"agent:{os.getpid()}",
             "detail": {"command": " ".join(safe_argv), "risk": verdict["risk"],
                        "rules": ", ".join(f["rule"] for f in verdict["findings"])}}
-
-
-def _kill_tree(proc: subprocess.Popen) -> None:
-    """The command and every program it started."""
-    try:
-        family = psutil.Process(proc.pid).children(recursive=True)
-    except psutil.NoSuchProcess:
-        family = []
-    proc.kill()
-    for child in family:
-        try:
-            child.kill()
-        except psutil.NoSuchProcess:
-            pass
 
 
 def run_command(
@@ -102,7 +87,7 @@ def run_command(
         try:
             stdout, stderr = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
-            _kill_tree(proc)
+            kill_tree(proc)
             try:
                 stdout, stderr = proc.communicate(timeout=KILL_WAIT_S)
             except subprocess.TimeoutExpired as left:  # a program it left behind still holds the output
@@ -156,7 +141,7 @@ def cancel_running() -> int:
     killed = 0
     for proc in procs:
         try:
-            _kill_tree(proc)
+            kill_tree(proc)
             killed += 1
         except Exception:
             pass

@@ -21,10 +21,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-import win32api
-import win32event
-import win32service
-
 from ..core import eventlog
 from ..core.paths import CHOPPER_DB, DATA_DIR, LOGS_DIR, RUN_SCREENS_DIR, WATCHED_FILE, ensure_dirs
 import psutil
@@ -32,14 +28,12 @@ import psutil
 from ..agent import AgentAdapter, catalog, connect, make_adapter, remember_user_text
 from ..db.store import SqliteChopStore
 from ..core.changes import Signal, watch
+from ..core.osys import open_file
 from ..core import first_run, pictures, usertasks, workers
 from ..core.settings import agent_settings, browser_settings, profile_settings, replay_settings, tasks_settings
 from ..surfaces.browser import bridge, documents, surface
 from ..surfaces.browser.surface import FRAME_GLOB, frame_file
-from ..surfaces.desktop import ipc
-from ..surfaces.desktop.protocol import ENV_EXPECTED_DESKTOP, close_event_name
-from ..surfaces.desktop.session import HANDED_DIR
-from ..surfaces.desktop.winapi import process
+from ..surfaces.desktop import AVAILABLE as DESKTOP, sessions
 from . import lock, settings
 from ..trajectory import offer, teach
 from ..packs import engine
@@ -47,6 +41,16 @@ from ..db import vault_store
 from .push import Hub
 from .workers import POOL, adapter_pids
 
+if DESKTOP:
+    import win32api
+    import win32event
+    import win32service
+
+    from ..surfaces.desktop import ipc
+    from ..surfaces.desktop.protocol import ENV_EXPECTED_DESKTOP, close_event_name
+    from ..surfaces.desktop.winapi import process
+
+HANDED_DIR = sessions.HANDED_DIR
 _NAME_RE = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
 _WINDOW_KEY_RE = re.compile(r"^\d+_[A-Za-z0-9_-]{1,40}$")  # <pid>_<window name>, see surfaces/browser
 
@@ -117,6 +121,8 @@ def _run_screens(run_id: str) -> dict | None:
 
 
 def list_desktops() -> list[str]:
+    if not DESKTOP:
+        return []
     names = win32service.GetProcessWindowStation().EnumDesktops()
     return sorted(n for n in names if n.startswith(settings.DESKTOP_PREFIX) and _NAME_RE.match(n))
 
@@ -782,7 +788,7 @@ class Handler(BaseHTTPRequestHandler):
             name = str(body.get("name", ""))
             if name not in {p.name for p in _files()}:
                 return self._json({"error": "no such file"}, 404)
-            os.startfile(documents.files_dir() / name)
+            open_file(documents.files_dir() / name)
             return self._json({"ok": True})
         if path == "/api/pictures/remove":
             site = str(body.get("site", ""))
@@ -1020,7 +1026,7 @@ def main() -> None:
     if settings.HOST not in ("127.0.0.1", "localhost", "::1"):
         print(f"warning: viewer bound to {settings.HOST}: other computers can reach it", file=sys.stderr)
     first_run.start()
-    if bridge.ACCEPTED.exists():
+    if settings.LOCK and bridge.ACCEPTED.exists():  # a probe (lock off) must not point the user's extension at its own folders
         bridge.register()  # this copy's own Python and folders, also after an update
     _restore_chats()
     threading.Thread(target=_reaper, daemon=True).start()

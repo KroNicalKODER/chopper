@@ -14,3 +14,4 @@ playbook: |
   2. Plan the picture as strokes (outline first, then details); each post_stroke is pixel-verified.
   3. Record it with record_start if the user may want it again.
 flow: []
+windows_only: true

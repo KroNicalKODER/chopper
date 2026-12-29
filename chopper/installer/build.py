@@ -56,7 +56,7 @@ def packages() -> None:
     run(*pip, "--no-deps", CHOPPER)
     shutil.rmtree(CHOPPER / "build" / "lib", ignore_errors=True)
     shutil.rmtree(site / "bin", ignore_errors=True)
-    next(site.glob("chopper-*.dist-info/direct_url.json")).unlink()  # names the folder it was built in
+    next(site.glob("chopper_mcp-*.dist-info/direct_url.json")).unlink()  # names the folder it was built in
     for junk in [*site.rglob("__pycache__"), *site.rglob("tests")]:
         shutil.rmtree(junk, ignore_errors=True)
     # compiled here, or the first start does it (12 s with nothing on screen); hash-based: copying changes no timestamps
