@@ -162,8 +162,8 @@ class _Run:
             raise _Resolve("recorded element not found", target,
                            self.last_ref.get(target_key(target)) or (matches[0]["ref"] if matches else None),
                            keyword=desc["keyword"], path=desc["path"], candidates=[m["path"] for m in matches])
-        if browser and len(hit) > 1 and not LEAF_NAME.search(want) and "type" in hit[0]["actions"]:
-            raise _Resolve("several text fields without a name fit the recorded one; not guessing which", target, hit[0]["ref"],
+        if browser and len({m["ref"] for m in hit}) > 1 and not nth and not LEAF_NAME.search(want):
+            raise _Resolve("several elements without a name fit the recorded one; not guessing which", target, hit[0]["ref"],
                            keyword=desc["keyword"], path=desc["path"], candidates=[m["path"] for m in hit])
         if hidden and not marked and len({m["ref"] for m in hit}) > 1:
             raise _Resolve("several elements whose names Chopper hides fit the recorded one; not guessing which", target, hit[0]["ref"],

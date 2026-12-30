@@ -13,6 +13,7 @@ started it, so each window has its own thread and its own Playwright connection;
 """
 from __future__ import annotations
 
+import mimetypes
 import base64
 import hashlib
 import json
@@ -245,7 +246,7 @@ def _arriving() -> Path:
 
 
 def _connect(pw, port: str):
-    return pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}", artifacts_dir=str(_arriving()))
+    return pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}", artifacts_dir=str(_arriving()), is_local=True)
 
 
 def _keep_saving(w: _Window) -> None:
@@ -998,7 +999,7 @@ def _checked_locator(w: _Window, page, ref: str, action: str | None, reading: bo
     if now is None or not engine.same_identity(old, now):
         raise ChopperError(Code.BROWSER, "ref is stale: the page changed; call find_elements again",
                            ref=ref, expected_role=old.role)
-    if action and action not in now.actions:
+    if action and action not in now.actions and not (action == "click" and "type" in now.actions):  # some fields open their list only on a click
         raise ChopperError(Code.BROWSER, f"element does not support '{action}'", ref=ref, actions=now.actions)
     loc = page.locator(f"aria-ref={ref}")
     if not reading:
@@ -1095,7 +1096,7 @@ class BrowserDiscovery:
 # -- tasks for the user (login, captcha, approvals) --------------------------------
 
 def _block_marker(page) -> str | None:
-    seen = " ".join((page.url, page.title(), page.inner_text("body")[:3000])).lower()
+    seen = " ".join((page.url, page.title(), page.evaluate("() => (document.body?.innerText || '').slice(0, 3000)"))).lower()
     return next((m for m in search_settings().block_markers if m in seen), None)
 
 
@@ -1329,6 +1330,10 @@ def navigate(url: str, window: str = "main", second_window_reason: str = "") -> 
         try:
             page.goto(url, wait_until="commit")
         except Exception as exc:
+            if "ERR_BLOCKED_BY_CLIENT" in str(exc) and scheme == "http":
+                return err(Code.BROWSER, "Chrome asks before it opens a page without encryption (http). Try the https address; if there is none, "
+                           "call request_user_browser: the user can choose 'Continue to site' there. Then open the address again.",
+                           {"user_needed": "unencrypted page"})
             if "Download is starting" not in str(exc):
                 raise
             end = time.monotonic() + browser_settings().nav_timeout_ms / 1000
@@ -1415,6 +1420,9 @@ def _fill(loc, text: str) -> str:
         if (now := loc.evaluate(_VALUE_JS) or "") and " ".join(text.split()) in " ".join(now.split()):
             return now
     loc.fill(text)
+    if text and not loc.evaluate(_VALUE_JS):  # a page can empty a field that something covers: bring it into the clear
+        loc.evaluate("e => e.scrollIntoView({block: 'center', behavior: 'instant'})")
+        loc.fill(text)
     return loc.evaluate(_VALUE_JS) or ""
 
 
@@ -1466,9 +1474,11 @@ def read_text(ref: str, offset: int, max_chars: int | None, window: str = "main"
 
     def go(w):
         page = _require_page(w)
-        if "." in ref:  # synthetic ref of a loose text line: Playwright cannot locate it
-            raise ChopperError(Code.BROWSER, "this text line has no own ref; read its parent element",
-                               ref=ref, parent=ref.rsplit(".", 1)[0])
+        if "." in ref:  # a loose line of text: Playwright cannot locate it, but the snapshot holds its words
+            old, now = engine.known(w.graph_key, ref), engine.build(_source(w, page))[0].get(ref)
+            if old is None or now is None or not engine.same_identity(old, now):
+                raise ChopperError(Code.BROWSER, "ref is stale: the page changed; call find_elements again", ref=ref)
+            return ok(redacted_page(now.name, offset, cap), resolved_by=RESOLVED_BY, evidence_level=EVIDENCE_UNPROVEN)
         loc, _ = _checked_locator(w, page, ref, None, reading=True)
         return ok(redacted_page(loc.inner_text(), offset, cap), resolved_by=RESOLVED_BY, evidence_level=EVIDENCE_UNPROVEN)
     return _run(window, go)
@@ -1678,9 +1688,32 @@ def wikipedia(query: str, max_chars: int | None = None) -> dict[str, Any]:
     return stamp(ok(data, resolved_by="wikipedia_api", evidence_level=EVIDENCE_UNPROVEN), duration_ms=t.elapsed_ms())
 
 
+_PIECE = 600_000  # bytes; about 800 KB as text, under Chrome's 1 MB per message
 _FOCUSED_JS = ("() => { const e = document.activeElement; if (!e || e === document.body) return null; "
                "return {...(" + guard.ELEMENT_INFO_JS + ")(e), role: e.getAttribute('role') || e.tagName.toLowerCase(), "
                "name: e.getAttribute('aria-label') || e.getAttribute('name') || e.id || ''}; }")
+
+
+def _give_file(w: _Window, box, path: Path) -> int | None:
+    """Put the file into the file input; how many bytes the page saw arrive."""
+    from playwright.sync_api import Error
+    seen = box.evaluate_handle("e => { const g = {}; e.addEventListener('change', () => { g.size = e.files[0]?.size; }, "
+                               "{once: true, capture: true}); return g; }")
+    if w.extension:  # Chrome takes at most 1 MB per message from the bridge, and lets an extension name a path only with an extra permission
+        parts = box.evaluate_handle("() => []")
+        with path.open("rb") as f:
+            while piece := f.read(_PIECE):
+                parts.evaluate("(a, s) => { a.push(Uint8Array.from(atob(s), c => c.charCodeAt(0))); }", base64.b64encode(piece).decode())
+        box.evaluate("""(e, [parts, name, type, lastModified]) => {
+            const d = new DataTransfer(); d.items.add(new File(parts, name, {type, lastModified})); e.files = d.files;
+            for (const t of ['input', 'change']) e.dispatchEvent(new Event(t, {bubbles: true, composed: true})); }""",
+                     [parts, path.name, mimetypes.guess_type(path.name)[0] or "", int(path.stat().st_mtime * 1000)])
+    else:
+        box.set_input_files(str(path))
+    try:
+        return seen.evaluate("g => g.size")
+    except Error:  # the page went on to another page with the file
+        return path.stat().st_size
 
 
 def upload(ref: str, file: str, window: str = "main") -> dict[str, Any]:
@@ -1695,11 +1728,14 @@ def upload(ref: str, file: str, window: str = "main") -> dict[str, Any]:
         page = _require_page(w)
         loc, before = _checked_locator(w, page, ref, None)
         if loc.evaluate("e => e.tagName === 'INPUT' && e.type === 'file'"):
-            loc.set_input_files(str(path))
+            box = loc.element_handle()
         else:
             with page.expect_file_chooser(timeout=browser_settings().action_timeout_ms) as chooser:
                 loc.click(force=_ready(loc))
-            chooser.value.set_files(str(path))
+            box = chooser.value.element
+        got = _give_file(w, box, path)
+        if got != path.stat().st_size:
+            return err(Code.BROWSER, f"the page did not get the whole file ({got or 0} of {path.stat().st_size} bytes); nothing was uploaded")
         w.filled = True
         return _after(w, page, before, {"uploaded": path.name})
     return _run(window, go)

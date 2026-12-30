@@ -20,8 +20,8 @@ _HEAD = re.compile(r'^(?P<role>[^\s":\[]+)(?:\s+"(?P<name>(?:[^"\\]|\\.)*)")?(?P
 _ATTR = re.compile(r"\[([^\]=]+)(?:=([^\]]*))?\]")
 _CLICK = {"button", "link", "checkbox", "radio", "menuitem", "menuitemcheckbox", "menuitemradio", "tab",
           "option", "switch", "treeitem", "combobox"}
-_TYPE = {"textbox", "searchbox", "combobox", "spinbutton"}
-_FIELDS = _TYPE | {"checkbox", "radio", "switch", "slider", "listbox"}
+_TYPE = {"textbox", "searchbox", "combobox", "spinbutton", "slider"}
+_FIELDS = _TYPE | {"checkbox", "radio", "switch", "listbox"}
 ROOT = "0"
 
 

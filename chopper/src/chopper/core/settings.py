@@ -223,7 +223,7 @@ class RepairSettings(BaseSettings):
 class ReplaySettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="CHOPPER_REPLAY_")
 
-    element_wait_s: float = 2.0  # a page gets this long to show a recorded element
+    element_wait_s: float = 10.0  # a page gets this long to show a recorded element
     max_parallel: int = 4  # replay_many runs at most this many Chops at once
     form_max_rows: int = 50  # rows of one start of the app's Run form
     directions_max_chars: int = 2000  # the user's directions for one Chop

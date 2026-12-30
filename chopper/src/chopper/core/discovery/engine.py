@@ -96,7 +96,7 @@ def nth_of(graph: Graph, ref: str) -> str | None:
     node, path = graph[ref], shorten_labels(path_of(graph, ref))
     label = shorten_labels(_label(node))
     twins = [r for r, n in graph.items() if n.role == node.role and n.actions and shorten_labels(_label(n)) == label
-             and shorten_labels(path_of(graph, r)) == path] if node.actions and node.name else []  # nameless: the place alone proves nothing
+             and shorten_labels(path_of(graph, r)) == path] if node.actions and (node.name or "type" not in node.actions) else []  # nameless text fields: the place alone proves nothing
     return f"{twins.index(ref) + 1} of {len(twins)}" if len(twins) > 1 else None
 
 
