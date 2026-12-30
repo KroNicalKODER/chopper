@@ -36,6 +36,14 @@ function draw() { const f = document.querySelector('form'); round++; f.replaceCh
     const x = document.createElement('input'); x.dataset.is = n; d.append(x); f.append(d); } }
 draw(); go.onclick = async () => { const v = {}; document.querySelectorAll('input').forEach(x => v[x.dataset.is] = x.value); draw();
   await fetch('/save', {method: 'POST', body: JSON.stringify(v)}); };</script>""" % (json.dumps(HIDDEN), json.dumps(FIELDS))
+# three questions with the same two buttons, in another order on every load; then buttons nothing tells apart
+CHOICES = """<!doctype html><title>choices</title><div id=q></div><label>Passport country <input id=c></label><div id=p></div>
+<button id=go>Done</button><script>
+const v = {}, n = +(new URLSearchParams(location.search).get('n') || 3), asks = ['Allowed to work?', 'Need a visa?', 'Over 18?'];
+asks.sort(() => Math.random() - .5).forEach(a => { const d = document.createElement('div'); d.innerHTML = `<div>${a}</div><fieldset><button>Yes</button><button>No</button></fieldset>`;
+  d.onclick = e => { if (e.target.tagName === 'BUTTON') v[a] = e.target.textContent; }; q.append(d); });
+for (let i = 1; i <= n; i++) { const b = document.createElement('button'); b.textContent = 'Pick'; b.onclick = () => v.pick = i; p.append(b); }
+go.onclick = () => fetch('/save', {method: 'POST', body: JSON.stringify({...v, country: c.value})});</script>"""
 SAVED, CHECKS = [], []
 
 
@@ -44,7 +52,7 @@ class Page(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.end_headers()
-        self.wfile.write(PAGE.encode())
+        self.wfile.write((CHOICES if self.path.startswith("/choices") else PAGE).encode())
 
     def do_POST(self):
         SAVED.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
@@ -160,10 +168,43 @@ async def main():
         check("7 two such boxes in an older recording: the replay stops instead of guessing", not outs[2][0]["ok"] and not outs[2][1] and "not guessing" in json.dumps(outs[2][0]))
         raw = (RUN / "chopper.db").read_bytes() + (RUN / "chopper.db-wal").read_bytes() if (RUN / "chopper.db-wal").exists() else (RUN / "chopper.db").read_bytes()
         check("8 the hidden names are not in the stored steps", b"Robert Williams" not in raw and b'\\"Akash' not in raw)
+
+        async def button(name, question=""):
+            found = await call("find_elements", target={"surface": "browser"}, keywords=[name])
+            return [m["ref"] for m in found["data"]["results"][0]["matches"] if question in m["path"] and "button" in m["path"].rsplit(" > ", 1)[-1]]
+        forget()
+        SAVED.clear()
+        told = get_redactor().redact("Her passport country is Portugal")  # the AI only ever gets the placeholder
+        hidden = told.rsplit(" ", 1)[-1]
+        await call("browser_navigate", url=base + "/choices")
+        await call("record_start", slug="choices", title="three questions")
+        await call("browser_navigate", url=base + "/choices")
+        for q, a in (("Allowed to work?", "Yes"), ("Need a visa?", "No"), ("Over 18?", "Yes")):
+            await call("browser_click", ref=(await button(a, q))[0])
+        await call("browser_type", ref=await ref("Passport country"), text=hidden)
+        picks = await button("Pick")
+        await call("browser_click", ref=picks[1])
+        await call("browser_click", ref=await ref("Done"))
+        rec = (await call("record_stop"))["data"]
+        await call("browser_close")
+        want = {"Allowed to work?": "Yes", "Need a visa?": "No", "Over 18?": "Yes", "pick": 2, "country": "Portugal"}
+        check(f"9 a hidden value becomes an input named after its field {rec.get('hidden_inputs')}",
+              hidden.startswith("{{") and SAVED == [want] and rec["hidden_inputs"] == ["passport_country"])
+        forget()
+        SAVED.clear()
+        no = await call("replay", slug="choices")
+        done = [(await call("replay", slug="choices", params={"passport_country": c})) for c in ("Norway", "Chile", "Kenya", "Japan")]
+        check(f"10 after a restart, four replays with the questions in another order: every answer at its question ({SAVED})",
+              not no["ok"] and all(d["ok"] for d in done) and SAVED == [{**want, "country": c} for c in ("Norway", "Chile", "Kenya", "Japan")])
+        SAVED.clear()
+        with sqlite3.connect(RUN / "chopper.db") as db:  # the page now has one button more of the same look
+            db.execute("update step set inputs = replace(inputs, '/choices', '/choices?n=4') where action = 'browser_navigate'")
+        out = await call("replay", slug="choices", params={"passport_country": "Peru"})
+        check("11 one more button of the same look on the page: the replay stops instead of guessing", not out["ok"] and not SAVED and "not guessing" in json.dumps(out))
     finally:
         await asyncio.to_thread(surface.shutdown)
     print(f"{sum(CHECKS)}/{len(CHECKS)}  {RUN}", flush=True)
-    os._exit(0 if len(CHECKS) == 8 and all(CHECKS) else 1)
+    os._exit(0 if len(CHECKS) == 11 and all(CHECKS) else 1)
 
 
 asyncio.run(main())

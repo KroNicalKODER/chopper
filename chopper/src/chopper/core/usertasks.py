@@ -40,6 +40,7 @@ class UserTask(BaseModel):
     reason: str
     window: str | None = None
     detail: dict[str, Any] = Field(default_factory=dict)  # what would happen, shown to the user (already redacted)
+    look: dict[str, Any] | None = None  # {file, box}: a picture of what is asked about, for the user only, deleted with the answer
     batch: str | None = None
     state: State = "pending"
     result: dict[str, Any] | None = None
@@ -84,6 +85,21 @@ def read_file(path: Path, kind: type[M]) -> M | None:
     return None
 
 
+def save_look(jpg: bytes) -> str:
+    TASK_DIR.mkdir(parents=True, exist_ok=True)
+    name = f"look_{uuid.uuid4().hex}.jpg"
+    (TASK_DIR / name).write_bytes(jpg)
+    return name
+
+
+def drop_look(look: dict[str, Any] | None) -> None:
+    for _ in range(40 if look else 0):
+        try:
+            return (TASK_DIR / Path(look["file"]).name).unlink(missing_ok=True)
+        except PermissionError:  # the app is reading it
+            time.sleep(0.05)
+
+
 def _read(path: Path) -> UserTask | None:
     return read_file(path, UserTask)
 
@@ -96,6 +112,9 @@ def update(task_id: str, **fields: Any) -> UserTask | None:
     task = get(task_id)
     if task is None:
         return None
+    if fields.get("state") in FINAL and task.look:
+        drop_look(task.look)
+        fields["look"] = None
     task = task.model_copy(update={**fields, "updated": time.time()})
     _write(_path(task_id), task)
     return task
@@ -196,9 +215,12 @@ _INFLIGHT: set[str] = set()  # tasks whose decision is being applied, each on it
 
 
 def create(kind: Kind, screen: str, reason: str, handlers: dict[str, Handler], window: str | None = None,
-           detail: dict[str, Any] | None = None, batch: str | None = None) -> UserTask:
+           detail: dict[str, Any] | None = None, batch: str | None = None, look: dict[str, Any] | None = None) -> UserTask:
+    if "{{" in reason:  # the agent wrote it with hidden names; the user must know what is meant
+        from .redaction import get_redactor
+        reason = get_redactor().for_user(reason)
     task = UserTask(id=f"task_{uuid.uuid4().hex[:10]}", pid=os.getpid(), kind=kind, screen=screen, reason=reason,
-                    window=window, detail=detail or {}, batch=batch)
+                    window=window, detail=detail or {}, batch=batch, look=look)
     with _LOCK:
         _HANDLERS[task.id] = handlers
         if kind not in APP_KINDS:

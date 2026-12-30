@@ -22,6 +22,8 @@ class Usage:
         for e in events:
             if e.kind == "done":
                 self.add(e.data.get("turn_usd"))
+            elif e.kind == "notice" and e.data.get("charged"):
+                self.add(e.data["charged"])
             elif e.kind == "notice" and e.data.get("continued"):
                 self.approve()
 
@@ -48,6 +50,11 @@ class Usage:
         else:
             self.cleared = max(p for p in self.pauses if p <= self.level)
 
+    @property
+    def left(self) -> float | None:
+        """Money until the budget is used up; None = no budget."""
+        return max(self.budget - (self.spent - self.base), 0.0) if self.budget > 0 else None
+
     def describe(self) -> str:
         return f"${self.spent - self.base:.2f} of its ${self.budget:.2f} budget ({self.percent}%)"
 
@@ -66,6 +73,9 @@ if __name__ == "__main__":
     assert not u.paused and u.percent == 0 and round(u.spent, 2) == 1.16, "past 100 %: a new budget, the total stays"
     u.add(3.0)
     assert u.paused
+    half = Usage(2.0)
+    half.add(0.5)
+    assert half.left == 1.5 and Usage(0).left is None
     free = Usage(0)
     assert not free.add(50) and not free.paused
     print("usage self-check PASS")

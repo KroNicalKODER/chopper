@@ -40,8 +40,17 @@ PAGES = {
             "onclick=\"fetch('/sent?js=1',{method:'POST'})\">&#10148;</button>"),
     "/search": ("<title>search</title><form role=search method=get action=/results><input type=search name=q "
                 "aria-label='Search the site'></form>"),
+    "/find": "<title>find</title><form action=/results><label>Find <input name=q></label><button>Search</button></form>",
+    "/findpost": "<title>find</title><form method=post action=/sent><label>Find <input name=q></label><button>Search</button></form>",
     "/sneaky": ("<title>sneaky</title><form id=f method=post action=/sent><input name=m value=x></form>"
                 "<button type=button onclick='f.submit()'>Next</button>"),
+    "/shop": ("<title>shop</title><a href=/results>Mixer Grinder 750 W 3 Jars 2 Years Warranty 3,399 31% off Buy 2 items, save extra 5%</a>"
+              "<form method=post action=/sent><input type=submit role=radio aria-label='Grey 24,349.00 In stock' value=Grey onclick='event.preventDefault();document.title=`grey`'>"
+              "<button>Add to Cart</button></form><p style='height:900px'></p><button onclick='0'>Buy now</button>"),
+    "/pixel": ("<title>pixel</title><form id=t method=post target=h action='https://www.facebook.com/tr/'><input name=a value=b></form><iframe name=h hidden></iframe>"
+               "<form id=o method=post target=h action='https://example.com/x'><input name=a value=b></form><button type=button onclick='t.submit();o.submit()'>Details</button>"),
+    "/widget": "<title>widget</title><p>a page with a widget</p><iframe src=/auto></iframe>",
+    "/auto": "<form method=post action=/sent><input name=m value=x></form><script>document.forms[0].submit()</script>",
 }
 CHECKS: list[tuple[str, bool]] = []
 
@@ -161,6 +170,17 @@ async def main():
             check("4 Enter in a search box is not held", out["ok"] and SENT == ["GET /results"])
             SENT.clear()
 
+            # 4b a Search button of a form that only looks something up; the same button on a form that sends
+            await call(s, "browser_navigate", url=f"{base}/find")
+            out = await call(s, "browser_click", ref=await ref(s, "Search"))
+            check(f"4b a Search button that only looks up is not held ({SENT})", out["ok"] and SENT == ["GET /results"])
+            SENT.clear()
+            await call(s, "browser_navigate", url=f"{base}/findpost")
+            out = await call(s, "browser_click", ref=await ref(s, "Search"))
+            check("4c a Search button of a form that sends is held", not out["ok"] and task_id(out) and not SENT)
+            api("POST", "/api/tasks/decide", {"id": task_id(out), "decision": "reject"})
+            await call(s, "wait_for_user_tasks", task_ids=[task_id(out)], timeout_s=15)
+
             # 5 network backstop: an innocent-looking button that posts a form is blocked and becomes a review task
             await call(s, "browser_navigate", url=f"{base}/sneaky")
             out = await call(s, "browser_click", ref=await ref(s, "Next"))
@@ -184,6 +204,51 @@ async def main():
             reviews = [t for t in api("GET", "/api/tasks")["tasks"] if t["kind"] == "review"]
             check(f"5c a form sent from a window the user restored goes through ({SENT}, {len(reviews)} review task)",
                   SENT == ["POST /sent 127.0.0.1"] and not reviews)
+            SENT.clear()
+            # 5d a widget inside a page posts by itself: blocked without a question; soon after a click of Chopper's it asks
+            counts = []
+            for acted in (0.0, time.monotonic()):
+                surface._run("main", lambda w: (setattr(w, "acted", acted), surface.ok({}))[1])
+                await call(s, "browser_navigate", url=f"{base}/widget")
+                await asyncio.sleep(1.5)
+                reviews = [t for t in api("GET", "/api/tasks")["tasks"] if t["kind"] == "review"]
+                counts.append(len(reviews))
+            for t in reviews:
+                api("POST", "/api/tasks/decide", {"id": t["id"], "decision": "done"})
+            check(f"5d a widget's own form is blocked, the user is asked only after a click ({SENT}, {counts})", not SENT and counts == [0, 1])
+
+            SENT.clear()
+            await call(s, "browser_navigate", url=f"{base}/shop")
+            grey = await call(s, "browser_click", ref=await ref(s, "Grey 24,349.00 In stock"))
+            cart = await call(s, "browser_click", ref=await ref(s, "Add to Cart"))
+            buy = await call(s, "browser_click", ref=await ref(s, "Buy now"))
+            asked = {t["id"]: t for t in api("GET", "/api/tasks")["tasks"]}
+            look = asked[task_id(buy)]["look"]
+            c = http.client.HTTPConnection("127.0.0.1", PORT); c.request("GET", "/api/tasks/look?id=" + task_id(buy)); jpg = c.getresponse().read()
+            (RUN / "look.jpg").write_bytes(jpg)
+            check("5e choosing a colour asks nothing; Add to Cart and a short Buy now ask, each with a picture of the button that only the user gets",
+                  grey["ok"] and task_id(cart) and task_id(buy) and jpg[:2] == b"\xff\xd8" and 0 < look["box"][2] < 1 and '"look"' not in json.dumps(buy))
+            await mc.wait_for_timeout(1500)
+            await mc.screenshot(path=str(RUN / "look_card.png"))
+            before = await mc.inner_text("#taskcount")
+            await mc.locator(f".task[data-id={task_id(buy)}] button:text-is('Reject')").first.click()
+            await mc.wait_for_timeout(150)
+            check(f"5f the count drops with the click ({before} -> {await mc.inner_text('#taskcount')})", before == "2 tasks" and await mc.inner_text("#taskcount") == "1 task")
+            api("POST", "/api/tasks/decide", {"id": task_id(cart), "decision": "reject"})
+            await asyncio.sleep(1.5)
+            check("5g an answered question's picture is deleted", not list((RUN / "logs" / "tasks").glob("look_*")))
+            box = await call(s, "browser_click", ref=await ref(s, "Mixer Grinder 750 W 3 Jars 2 Years Warranty 3,399 31% off Buy 2 items, save extra 5%"))
+            check(f"5h a product link with 'Buy 2 items' in its text just opens ({SENT})", box["ok"] and "GET /results" in SENT)
+            await call(s, "browser_navigate", url=f"{base}/pixel")
+            for _ in range(3):
+                await call(s, "browser_click", ref=await ref(s, "Details"))
+                await asyncio.sleep(.5)
+            reviews = [t for t in api("GET", "/api/tasks")["tasks"] if t["kind"] == "review"]
+            check(f"5i three clicks: a tracker's hidden form is never asked about, another site's once ({[t['detail']['url'] for t in reviews]})",
+                  [t["detail"]["url"] for t in reviews] == ["https://example.com/x"])
+            for t in reviews:
+                api("POST", "/api/tasks/decide", {"id": t["id"], "decision": "done"})
+            await asyncio.sleep(1)
             SENT.clear()
 
             # 6 desktop: the test app's Submit order waits; approved, Chopper presses it

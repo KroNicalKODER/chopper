@@ -17,12 +17,15 @@ class Signal:
 
     def __init__(self) -> None:
         self.n, self.broken = 0, False
+        self.call: Callable[[], None] | None = None  # told of every change, in the thread that made it: must be quick
         self._cond = threading.Condition()
 
     def bump(self) -> None:
         with self._cond:
             self.n += 1
             self._cond.notify_all()
+        if self.call:
+            self.call()
 
     def wait(self, seen: int, timeout: float) -> None:
         with self._cond:
@@ -98,16 +101,19 @@ def signal(folder: Path) -> Signal:
         return _signal(folder)
 
 
-_ENDING: set[int] = set()
+_ENDING: dict[int, list[Callable[[], None]]] = {}
 
 
 def when_ended(pid: int, call: Callable[[], None]) -> None:
-    """call() once the process has ended (the system wakes the thread); a second request for the same pid is ignored."""
+    """call() once the process has ended (the system wakes the thread); the same call twice for one pid counts once."""
     import psutil
 
-    if pid in _ENDING:
-        return
-    _ENDING.add(pid)
+    with _LOCK:
+        if pid in _ENDING:
+            if call not in _ENDING[pid]:
+                _ENDING[pid].append(call)
+            return
+        _ENDING[pid] = [call]
 
     def run() -> None:
         try:
@@ -115,10 +121,13 @@ def when_ended(pid: int, call: Callable[[], None]) -> None:
         except psutil.NoSuchProcess:
             pass
         except psutil.Error:
+            with _LOCK:
+                del _ENDING[pid]
             return  # not ours to wait for: the slow recheck finds out
-        finally:
-            _ENDING.discard(pid)
-        call()
+        with _LOCK:
+            calls = _ENDING.pop(pid)
+        for c in calls:
+            c()
 
     threading.Thread(target=run, daemon=True, name=f"chopper-ends-{pid}").start()
 
@@ -136,7 +145,9 @@ if __name__ == "__main__":  # self-check
         seen, t = s.n, time.monotonic()
         s.wait(seen - 1, 5)  # a change that came before the wait
         assert time.monotonic() - t < 0.2
-        gone = threading.Event()
-        when_ended(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(0.5)"]).pid, gone.set)
-        assert gone.wait(10)
+        gone, too = threading.Event(), threading.Event()
+        pid = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(0.5)"]).pid
+        when_ended(pid, gone.set)
+        when_ended(pid, too.set)
+        assert gone.wait(10) and too.wait(1)
     print("ok")

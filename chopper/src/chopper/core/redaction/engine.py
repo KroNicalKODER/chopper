@@ -181,10 +181,26 @@ class Redactor:
             raise ChopperError(Code.POLICY, "nothing was copied under this name yet; browser_copy_text first", names=absent)
         return clips.fill(text)  # last: a page's own text must never be looked up as a vault key
 
+    def for_user(self, text: str) -> str:
+        """The agent's words as the user reads them: names and places in clear. Secrets and everything from the vault stay hidden."""
+        with self._lock:
+            self._refresh_vault()
+            kept = {v for v, _ in self.vault.saved_values()}
+
+        def show(m):
+            ph = m.group(1) or m.group(2)
+            value = self.pmap.resolve(m.group(0))
+            hidden = ph.rsplit("_", 1)[0] not in _SHOWN or self.pmap.by_ph.get(ph.partition(".")[0]) in kept
+            return m.group(0) if hidden else value
+        return layers._PH_RE.sub(show, text)
+
     def resolve_argv(self, argv: list[str]) -> list[str]:
         if any(clips.REF_RE.search(part) for part in argv):
             raise ChopperError(Code.POLICY, "copied text cannot go into a command: a web page wrote it")
         return [self.resolve(part) for part in argv]
+
+
+_SHOWN = {"PERSON", "LOCATION", "ORGANIZATION", "NRP", "DATE_TIME", "EMAIL_ADDRESS", "PHONE_NUMBER", "ADDRESS", "URL", "USERNAME"}
 
 
 def _norm(text: str) -> str:

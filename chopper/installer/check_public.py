@@ -13,6 +13,7 @@ KNOWN = re.compile(r"AKIA[0-9A-Z]{16}|gh[pousr]_\w{20,}|github_pat_\w{20,}|\bsk-
 ASSIGNED = re.compile(r"(?i)(?:passw(?:or)?d|secret|token|api_?key|credential)\w*[\"']?\s*[:=]\s*[\"']?([\w#!+/.-]*\d[\w#!+/.-]*)")
 RANDOM = re.compile(r"[A-Za-z0-9+/]{16,}")
 PUBLIC = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A"  # how a public key starts: the extension's, meant to be read
+FORMAT = "schemas.openxmlformats.org/officeDocument/2006/relationships"  # Excel's own format names
 
 
 def entropy(s: str) -> float:
@@ -20,7 +21,7 @@ def entropy(s: str) -> float:
 
 
 def suspicious(line: str) -> bool:
-    line = re.sub(re.escape(PUBLIC) + r"[\w+/=]*", "", line)
+    line = re.sub(re.escape(PUBLIC) + r"[\w+/=]*", "", line).replace(FORMAT, "")
     return bool(KNOWN.search(line)) or any(len(v) >= 8 for v in ASSIGNED.findall(line)) or any(
         re.search("[a-z]", w) and re.search("[A-Z]", w) and len(re.findall(r"\d", w)) >= 3 and entropy(w) >= 3.5 for w in RANDOM.findall(line))
 

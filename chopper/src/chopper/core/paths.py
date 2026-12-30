@@ -37,7 +37,9 @@ LOGS_DIR = Path(
     os.environ.get("CHOPPER_LOGS_DIR", str(WORKSPACE_ROOT / "logs"))
 ).resolve()
 RUN_SCREENS_DIR = LOGS_DIR / "run_screens"  # run_id.json: the screens a replay uses, for the Chopper app
-WATCHED_FILE = LOGS_DIR / "watched"  # touched by the Chopper app while someone looks at its page
+WATCHED_FILE = LOGS_DIR / "watched"  # holds the Chopper app's pid while someone looks at its page
+DB_CHANGED = LOGS_DIR / "changed_db"  # touched after every commit: tells the Chopper app at once
+DESKTOPS_CHANGED = LOGS_DIR / "changed_desktops"  # touched when a hidden desktop is made
 
 DATA_DIR = Path(os.environ.get("CHOPPER_DATA_DIR", str(WORKSPACE_ROOT / "data"))).resolve()
 CHOPPER_DB = Path(os.environ.get("CHOPPER_DB", str(DATA_DIR / "chopper.db"))).resolve()

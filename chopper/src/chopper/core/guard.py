@@ -40,23 +40,54 @@ ELEMENT_INFO_JS = """e => {
   const submit = (tag === 'button' && !!e.form && (type === '' || type === 'submit'))
               || (tag === 'input' && (type === 'submit' || type === 'image'));
   const search = type === 'search' || e.getAttribute('role') === 'searchbox' || !!e.closest('[role=search]');
-  return {tag, type, submit, in_form: !!e.form, search};
+  // a form that only asks for a page (GET) and holds no password or longer text; its own button says what it is for
+  const f = e.form, by = submit ? e : f && [...f.elements].find(b => b.type === 'submit' || b.type === 'image');
+  const get = !!f && (by?.getAttribute('formmethod') || f.getAttribute('method') || 'get').toLowerCase() === 'get'
+              && !f.querySelector('input[type=password],input[type=file],textarea');
+  const button = get && by ? (by.getAttribute('aria-label') || by.innerText || by.value || '').trim() : '';
+  const href = /^https?:/.test(e.closest('a[href]')?.href || '');
+  return {tag, type, submit, href, in_form: !!f, search, button};
 }"""
 
 
+# a click on one of these only opens or focuses it; its name is the form's question ("... post-employment restrictions?")
+_FIELDS = ("combobox", "textbox", "searchbox", "spinbutton", "listbox", "slider")
+
+
+# a colour or size to choose, even when the page builds it as a submit button; what it sends by itself the network backstop holds
+_CHOICES = ("radio", "tab")
+
+
+def _looks_up(info: dict[str, Any]) -> bool:
+    """A search: a GET form whose button says Search or Find. If its page sends something else instead, the network backstop holds that."""
+    return " ".join((info.get("button") or "").split()).casefold() in guard_settings().search_names
+
+
 def browser_click_reason(role: str, name: str, info: dict[str, Any]) -> str | None:
-    if not active():
+    if not active() or info.get("submit") and _looks_up(info):
         return None
-    if info.get("submit"):
+    if info.get("submit") and role not in _CHOICES:
         return f"clicking {role} '{name}' submits a form"
+    if role in _FIELDS or role == "link" and info.get("href") and len(name.split()) > guard_settings().link_words:
+        return None
     if word := risky_word(name):
         return f"clicking {role} '{name}' looks like it sends or commits something ('{word}')"
     return None
 
 
+# only words of consent: an option is often a plain fact ("Post-graduate", "Strongly agree")
+_CONSENT = re.compile(r"\b(i|we)( hereby)? (agree|accept|consent)\b|^accept(ed)?$", re.I)
+
+
+def browser_select_reason(name: str, option: str) -> str | None:
+    if active() and _CONSENT.search(" ".join(option.split())):
+        return f"choosing '{option}' in '{name}' agrees to something in your name"
+    return None
+
+
 def browser_enter_reason(role: str, name: str, info: dict[str, Any]) -> str | None:
     """Enter (browser_type submit=true, or browser_press_key Enter) in a field; search boxes are let through."""
-    if not active() or info.get("search") or role == "searchbox":
+    if not active() or info.get("search") or role == "searchbox" or _looks_up(info):
         return None
     return f"pressing Enter in {role} '{name}' submits what was typed"
 
@@ -92,5 +123,15 @@ if __name__ == "__main__":
     remember_desktop("s", 1, {"data": {"results": [{"matches": [{"ref": "0.4", "path": 'Window "X" > Button "Submit order"'},
                                                                 {"ref": "0.5", "path": 'Window "X" > Edit "Customer name"'}]}]}})
     assert desktop_reason("invoke", "s", 1, {"ref": "0.4"}) and desktop_reason("invoke", "s", 1, {"ref": "0.5"}) is None
+    q = "Are you subject to any post-employment restrictions?"
+    assert browser_click_reason("combobox", q, {}) is None and browser_click_reason("button", "Post", {}) and browser_click_reason("combobox", q, {"submit": True})
     assert browser_enter_reason("textbox", "q", {"search": True}) is None and browser_enter_reason("textbox", "Message", {})
+    assert browser_click_reason("button", "Search", {"submit": True, "button": " Search "}) is None and browser_enter_reason("textbox", "Find", {"button": "Find"}) is None
+    assert browser_click_reason("button", "Search", {"submit": True, "button": ""}) and browser_click_reason("button", "Subscribe", {"submit": True, "button": "Subscribe"})
+    box = "Mixer 750 W Add to Compare 4.3 53,670 Ratings 3 Jars 31% off Buy 2 items, save extra 5%"
+    assert browser_click_reason("link", box, {"href": True}) is None and browser_click_reason("link", box, {}) and browser_click_reason("button", box, {"href": True})
+    assert browser_click_reason("link", "Buy now", {"href": True}) and browser_click_reason("button", "Add to Cart", {"submit": True})
+    assert browser_click_reason("radio", "Grey 24,349.00 In stock", {"submit": True}) is None and browser_click_reason("radio", "Buy it for me", {"submit": True})
+    assert browser_select_reason("Privacy policy", "I Agree") and browser_select_reason("Terms", "Accept")
+    assert not any(browser_select_reason("x", o) for o in ("Strongly agree", "Post-graduate", "I disagree", "Order desk"))
     print("guard self-check: PASS")

@@ -123,6 +123,9 @@ An input whose example is exactly a button's, tab's or box's name also picks whi
 Clicks in a minimized window take about 0.3 s instead of 2 s (2026-12-27, `probes/verify_quick_click.py`): Chopper looks itself whether the
 element is enabled, still and not covered; when that is not certain, Playwright's slower check decides.
 
+The Run form (2026-12-30): the Chops view has a **Run** button per Chop with a box for each of its inputs, **Add row** for several runs, and Stop. It needs no agent: the app starts
+`python -m chopper.mcp.run_rows`, which uses the same code as `replay_many`; sending steps still wait for the user's Approve. At most `CHOPPER_REPLAY_FORM_MAX_ROWS` (50) rows.
+
 Parallel runs (B6, D24): `replay_many(runs=[{slug, params}])` replays up to `CHOPPER_REPLAY_MAX_PARALLEL` (4) Chops at
 once, each on its own hidden desktop; the same slug may repeat with different params. Cancel and the repair hold are per
 run (`cancel_replay(run_id)`; it also drops a held run). Every run gets its own browser windows (`r<tag>-<name>`), so
@@ -273,7 +276,8 @@ Check: `probes/verify_agent_chat.py` (stub) and `--live` (the real agent).
 
 Streams every `Chopper_*` named desktop to the browser as MJPEG (default 4 fps, 1 fps
 while nothing moves; only changed pictures are sent). Everything else reaches the page over one open connection
-(`/api/events`, `viewer/push.py`); browser windows draw pictures only while the page is in front of someone.
+(`/api/events`, `viewer/push.py`). Whoever changes something says so at once; a look at everything every 30 s (`CHOPPER_VIEWER_PUSH_LOOK_S`)
+catches what nobody told and notes it in `logs/missed_signals.log`. Browser windows draw pictures only while the page is in front of someone.
 A read-only capture helper is launched onto the desktop being watched, the same way
 as the worker, and composites its windows with `PrintWindow`. The helper never sends
 input. It stops when no one is watching or the desktop has had no windows for 20 s.
@@ -349,8 +353,8 @@ handle inherit list (`winapi/process.py`). Probes set the flag false.
 
 Chained Chops and copied text (B26 part 1, 2026-12-24, `probes/verify_chop_chain.py`): `list_chops` returns a card per Chop (what it does,
 the user's directions, inputs, copies, start site, may it send). `replay(slug, params, window=...)` runs in that window and leaves it open;
-if it is already on the Chop's site the first page load is skipped. `browser_copy_text(name, ref | where, changed_from)` waits for
-a finished text and keeps it in memory; `{{copied:<name>}}` puts it into `browser_type`, `set_value` or `save_text` (never into a command).
+if it is already on the Chop's site the first page load is skipped. `browser_copy_text(name, ref | where, changed_from)` waits until
+the text has stood still for 2 s (counted from its last change, not anew for each copy) and keeps it in memory; `{{copied:<name>}}` puts it into `browser_type`, `set_value` or `save_text` (never into a command).
 `save_text(name, text, append)` writes `data/files/<name>.txt` (`CHOPPER_PROFILE_FILES_DIR`) and never overwrites. A replay notes what was at the copy's
 place before it acts, so an old answer is not taken for the new one; nothing new for `CHOPPER_BROWSER_COPY_IDLE_S` stops the run.
 

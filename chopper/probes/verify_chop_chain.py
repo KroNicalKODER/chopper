@@ -55,6 +55,9 @@ MAIL = """<!doctype html><title>Mail</title><p id=src>Original note {{vault:site
 <label>To <input id=to></label><label>Body <textarea id=note></textarea></label>
 <label>Secret <input id=s type=password value=not-a-secret></label>
 <button onclick="fetch('/sent?to='+encodeURIComponent(to.value)+'&body='+encodeURIComponent(note.value))">Deliver</button>"""
+STILL = """<!doctype html><title>Still</title><p>Price 100</p><p>Price 200</p><div role=group aria-label=Growing id=g>Growing</div><p id=c>Ends in 1000</p><script>
+setInterval(() => c.textContent = 'Ends in ' + --left, 100);
+let i = 0, left = 9999; const t = setInterval(() => { g.textContent += ' ' + 'abcd'[i++]; if (i > 3) clearInterval(t); }, 1500);</script>"""
 SEEN, CHECKS = [], []
 
 
@@ -172,6 +175,21 @@ async def main():
                   and [x["copied"]["answer"]["text"].split(":")[0] for x in r["data"]["runs"]] == ["Answer 1 to reefs", "Answer 1 to gulls"])
 
         if PART != "chat":
+            # -- the wait before a copy: not twice for a text that stands still, in full for an answer that pauses
+            (web / "still.html").write_text(STILL, encoding="utf-8")
+            await tool("browser_navigate", url=f"{base}/still.html", window="st")
+            took = []
+            for name, word in (("one", "Price 100"), ("two", "Price 200"), ("three", "Growing")):
+                at = await ref("st", word)
+                t = time.monotonic()
+                r = await tool("browser_copy_text", name=name, ref=at, window="st")
+                took.append((round(time.monotonic() - t, 2), r["data"]["text"]))
+            t = time.monotonic()
+            r = await tool("browser_wait", window="st", timeout_s=15)
+            check(f"8c a page with a countdown counts as still ({round(time.monotonic() - t, 1)} s)", r["ok"] and time.monotonic() - t < 8)
+            await tool("browser_close", window="st")
+            check(f"8b a still text is copied at once the second time, one that pauses for 1.5 s is waited for ({took})",
+                  took[0][0] >= 1.9 and took[1][0] < 1 and took[2][0] > 2 and took[2][1] == "Growing a b c d")
             # -- pasting a copy, and what a page may not do with it
             assert teach.start(f"{base}/mail.html")["ok"]
             assert teach.pick()["ok"]

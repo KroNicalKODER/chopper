@@ -26,16 +26,25 @@ def ask(tool: str, args: dict[str, Any], out: dict[str, Any], run: Callable[[], 
     if out.get("ok") or e.get("code") != Code.APPROVAL or "task_id" in (e.get("details") or {}):
         return out
     d = e["details"]
+    look, mark = d.pop("look", None), d.pop("mark", None)  # for the user, never for the agent
     # shortcut: a screen that cannot be fingerprinted at ask time is not checked; log it if that ever matters
     base = fingerprint() if fingerprint else None
     key = repr((tool, args, d["screen"], base))
     if not usertasks.current_batch() and (open_id := _open.get(key)) and (same := usertasks.get(open_id)) and same.state not in usertasks.FINAL:
+        usertasks.drop_look(look)
         return _waiting(same.id, d)  # asked again while the user still has the question: one question is enough
     reviewed: list[bool] = []
     extra = dict(extra or {})
     if "show" in extra:  # the user opened the window from the card: their Approve covers what they see now
         show = extra["show"]
-        extra["show"] = lambda t: (reviewed.append(True), show(t))[1]
+
+        def shown(t: usertasks.UserTask) -> dict[str, Any] | None:
+            reviewed.append(True)
+            out = show(t)
+            if mark:
+                mark()  # its own failure is an error result, nothing the user has to know
+            return out
+        extra["show"] = shown
 
     def audit(task: usertasks.UserTask, decision: str, result: dict[str, Any] | None = None) -> None:
         from .tools_chops import _store
@@ -62,7 +71,7 @@ def ask(tool: str, args: dict[str, Any], out: dict[str, Any], run: Callable[[], 
 
     handlers: dict[str, usertasks.Handler] = {"approve": approve, "reject": reject, **extra}
     task = usertasks.create("approve", d["screen"], d["reason"], handlers, window=d.get("window"),
-                            detail=d.get("detail") or {}, batch=usertasks.current_batch())
+                            detail=d.get("detail") or {}, batch=usertasks.current_batch(), look=look)
     _open[key] = task.id
     return _waiting(task.id, d)
 

@@ -20,7 +20,7 @@ os.environ.update(CHOPPER_DB=str(RUN / "chopper.db"), CHOPPER_LOGS_DIR=str(RUN /
 
 from chopper.core.discovery.contract import BrowserTarget  # noqa: E402
 from chopper.core.paths import DOWNLOADS_DIR  # noqa: E402
-from chopper.surfaces.browser import surface  # noqa: E402
+from chopper.surfaces.browser import documents, surface  # noqa: E402
 
 CHECKS, FIND = [], surface.BrowserDiscovery().find_elements
 
@@ -38,15 +38,20 @@ class Site(BaseHTTPRequestHandler):
     def do_GET(self):
         n = self.path.rsplit("/", 1)[-1]
         time.sleep(0.3)
+        shown = self.path.startswith("/view/")  # a PDF the site means to be looked at
         is_file = self.path.startswith("/file/")
-        data = content(n) if is_file else f"<!doctype html><title>{n}</title><a href='/file/{n}'>Download PDF</a>".encode()
+        links = "<a href=/view/shown1.pdf>Form one</a> <a target=_blank href=/view/shown2.pdf>Form two</a>" \
+                " <a target=_blank href=/view/slow1.pdf>Slow new tab</a> <a href=/view/slow2.pdf>Slow same tab</a>"
+        data = content(n.removesuffix(".pdf")) if shown else links.encode() if n == "shown" else content(n) if is_file else f"<!doctype html><title>{n}</title><a href='/file/{n}'>Download PDF</a>".encode()
         self.send_response(200)
-        self.send_header("Content-Type", "application/pdf" if is_file else "text/html")
+        self.send_header("Content-Type", "application/pdf" if is_file or shown else "text/html")
         self.send_header("Content-Length", str(len(data)))
         if is_file:
             self.send_header("Content-Disposition", f'attachment; filename="{n}.pdf"')
         self.end_headers()
-        self.wfile.write(data)
+        self.wfile.write(data[:100])
+        time.sleep(1.5 if n.startswith("slow") else 0)
+        self.wfile.write(data[100:])
 
     def log_message(self, *a):
         pass
@@ -100,8 +105,34 @@ try:
     check("5 the tool named every file", len(named) == 16, [s for i, s in enumerate(all_said) if i not in named][:3])
     said = get("main", "last")
     check("6 the first window still downloads", good("last") and told(said, "last"), said)
+    surface.navigate(f"{BASE}/shown", window="main", second_window_reason="check")
+    found = FIND(BrowserTarget(surface="browser", window="main"), ["Form one", "Form two"], 1)["data"]["results"]
+    said = [surface.click(r["matches"][0]["ref"], window="main")["data"].get("downloads") or [] for r in found]
+    check("7 a PDF Chrome would only show arrives as a file, from a link in the same tab and in a new one",
+          all(good(n) and told(sum(said, []), n) for n in ("shown1", "shown2")), said)
+    out = surface.navigate(f"{BASE}/view/shown3.pdf", window="main")
+    check("8 and when its address is opened", out["ok"] and good("shown3") and told(out["data"].get("downloads") or [], "shown3"), out["data"] or out["error"])
+    (DOWNLOADS_DIR / "note.txt").write_text("page one", encoding="utf-8")
+    read, up = documents.read_document("note.txt")[0], surface.upload("e1", str(DOWNLOADS_DIR / "note.txt"), window="main")
+    check("9 a downloaded file can be read, not uploaded", read["ok"] and "page one" in read["data"]["text"] and up["error"]["code"] == "POLICY", up["error"])
+    real, tries = surface._watch, []
+
+    def breaks_once(w, page):
+        tries.append(w.name)
+        if len(tries) == 1:
+            page.close()
+        real(w, page)
+    surface._watch = breaks_once
+    said = get("fresh", "again")
+    surface._watch = real
+    check("10 a window that is gone while it opens is opened once more", good("again") and tries[:2] == ["fresh", "fresh"], said)
+    surface.navigate(f"{BASE}/shown", window="main", second_window_reason="check")
+    found = FIND(BrowserTarget(surface="browser", window="main"), ["Slow new tab", "Slow same tab"], 1)["data"]["results"]
+    slow = [surface.click(r["matches"][0]["ref"], window="main")["data"] or {} for r in found]
+    check("11 a file that takes its time is named by its own click, and no empty tab stays",
+          all(good(n) and told(d.get("downloads") or [], n) and d["url"].endswith("/shown") for n, d in zip(("slow1", "slow2"), slow)), slow)
 finally:
     surface.shutdown()
     print(f"{sum(CHECKS)}/{len(CHECKS)} checks passed; artifacts in {RUN}")
 sys.stdout.flush()
-os._exit(0 if len(CHECKS) == 6 and all(CHECKS) else 1)
+os._exit(0 if len(CHECKS) == 11 and all(CHECKS) else 1)

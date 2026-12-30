@@ -6,6 +6,7 @@ Run-specific identities are replaced by markers so a later run can re-resolve th
   {"$element": {"target", "keyword", "path"}}       a ref, re-found with find_elements + path
                                                     + "name": {"$param"} when its name is a param's example value
                                                     + "mark" when its name was hidden (see portable)
+                                                    + "nth": "2 of 3" when others on the page look the same
   {"$param": "name"}                                an input equal to a param's example value, given at replay
   "{{chopper:home}}" inside a text                  this user's home folder: its name is hidden, and differs on another PC
 """
@@ -18,6 +19,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from ..core.discovery import engine
 from ..core.paths import DATA_DIR
 from ..core.redaction import get_redactor
 from ..core.redaction.boundary import redact_value
@@ -69,6 +71,39 @@ def _params_in(value: Any, names: dict[str, str]) -> Any:
         return [_params_in(v, names) for v in value]
     # shortcut: whole-value match only, no templates inside text
     return {"$param": names[value]} if isinstance(value, str) and value in names else value
+
+
+_HIDDEN = re.compile(r"\{\{[A-Z_]+_\d+(?:\.(?:first|last))?\}\}")
+
+
+def ask_for_hidden(inputs: dict[str, Any], asked: dict[str, str], taken: set[str]) -> dict[str, Any]:
+    """A value the privacy filter hid is known to this process only: it becomes an input, named after its field.
+    asked: value -> input name, one input for the same value everywhere."""
+    el = (inputs.get("ref") or {}).get("$element") if isinstance(inputs.get("ref"), dict) else None
+    leaf = LEAF_NAME.search(el["path"]) if el else None
+    field = _slug(re.sub(r"\{\{.*?\}\}", "", leaf[1])) if leaf else ""
+
+    def go(value: Any, key: str) -> Any:
+        if isinstance(value, dict):
+            return value if any(k.startswith("$") for k in value) else {k: go(v, k) for k, v in value.items()}
+        if isinstance(value, list):
+            return [go(v, key) for v in value]
+        if not isinstance(value, str) or not _HIDDEN.search(value):
+            return value
+        if value not in asked:
+            base = name = field or _slug(key) or "value"
+            n = 1
+            while name in taken:
+                n += 1
+                name = f"{base}_{n}"
+            asked[value] = name
+            taken.add(name)
+        return {"$param": asked[value]}
+    return go(inputs, "")
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"\W+", "_", text.casefold()).strip("_")
 
 
 def check_params(params: dict[str, str] | None) -> dict[str, str]:
@@ -202,14 +237,23 @@ class Recorder:
                 raise ValueError("nothing recorded: no successful action tool calls")
             slug, title, directions, steps = *self.active.values(), self._specs(self._params)
             params, self.active = self._params, None
+        hidden = sorted(param_names([s.inputs for s in steps]) - set(params))
         used = param_names([s.inputs for s in steps])
         return {"slug": slug, "version": save_steps(store, slug, title, directions, steps), "steps": len(steps),
-                "actions": [s.action for s in steps], "params": sorted(used), "unused_params": sorted(set(params) - used)}
+                "actions": [s.action for s in steps], "params": sorted(used), "unused_params": sorted(set(params) - used),
+                **({"hidden_inputs": hidden, "note": "these values are hidden from you, so they are not stored: every replay needs "
+                    "them as params too (pass the placeholder you typed)"} if hidden else {})}
 
     def _specs(self, params: dict[str, str], leave_out: frozenset[str] = frozenset()) -> list[StepSpec]:
         names = {v: k for k, v in params.items()}
         kept = [s for i, s in enumerate(self._steps, 1) if f"s{i:03d}" not in leave_out]
-        return [make_step(f"s{i:03d}", tool, redact_value(_params_in(inputs, names)), approved)
+        # a ref nobody can find again: a look at the page is dropped, an action makes the Chop useless
+        kept = [s for s in kept if s[0] != "browser_read_text" or isinstance(s[1]["ref"], dict)]
+        if lost := [tool for tool, inputs, _ in kept if tool.startswith("browser_") and isinstance(inputs.get("ref"), str)]:
+            raise ValueError(f"{lost[0]} used a ref that a replay could not find again; cancel the recording and do it again with refs "
+                             "from find_elements, find_near or get_ui_tree")
+        asked, taken = {}, set(params)
+        return [make_step(f"s{i:03d}", tool, ask_for_hidden(portable(redact_value(_params_in(inputs, names))), asked, taken), approved)
                 for i, (tool, inputs, approved) in enumerate(kept, 1)]
 
     # -- the job log (JOB) --
@@ -270,7 +314,21 @@ class Recorder:
             for res in data.get("results") or []:
                 for m in res["matches"]:
                     self._refs[(key, m["ref"])] = {"target": args["target"], "keyword": res["keyword"],
-                                                   "path": m["path"]}
+                                                   "path": m["path"], **({"nth": m["nth"]} if "nth" in m else {})}
+        if tool == "find_near":
+            for m in [data["target"], *data["near"]]:
+                self._remember_ref(args["target"], m["ref"], m["path"], m.get("nth"))
+        if tool == "get_ui_tree" and args["target"]["surface"] == "browser":  # a desktop's tree stays in its worker
+            graph = engine.GRAPHS.get(target_key(args["target"]), {})
+            for ref in (line.split()[0] for line in data.get("outline") or []):
+                if ref in graph:
+                    self._remember_ref(args["target"], ref, engine.shorten_labels(redact_value(engine.path_of(graph, ref))), engine.nth_of(graph, ref))
+
+    def _remember_ref(self, target: dict[str, Any], ref: str, path: str, nth: str | None) -> None:
+        leaf = path.rsplit(" > ", 1)[-1]
+        name = LEAF_NAME.search(leaf)
+        self._refs[(target_key(target), ref)] = {"target": target, "keyword": name[1] if name else leaf, "path": path,
+                                                          **({"nth": nth} if nth else {})}
 
     def _mark(self, value: Any, args: dict[str, Any], key: str = "") -> Any:
         if isinstance(value, dict):
@@ -283,7 +341,8 @@ class Recorder:
             w = self._windows[value]
             return {"$window": {**w, "session": self._mark(w["session"], args, "session_id")}}
         if key == "ref":
-            hit = self._refs.get((self._ref_scope(args), value))
+            where = (self._ref_scope(args), value)
+            hit = self._refs.get(where) or JOB._refs.get(where)  # found before the recording began
             if hit:
                 return {"$element": {**hit, "target": self._mark(hit["target"], args)}}
         return value

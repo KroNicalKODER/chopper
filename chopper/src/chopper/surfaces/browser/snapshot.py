@@ -99,6 +99,28 @@ def _label_beside(nodes: list[Node], at: int, by_ref: dict[str, Node], index: di
     return ""
 
 
+def _question(nodes: list[Node], at: int, index: dict[str, int]) -> str:
+    """The words in front of a nameless group of choices ("Are you over 18?" before Yes / No), nothing to press in between."""
+    for _ in range(discovery_settings().label_beside_levels):
+        top = nodes[at].parent
+        if top is None or top == ROOT:
+            return ""
+        for n in reversed(nodes[index[top] + 1:at]):
+            if n.role in _CLICK | _FIELDS:
+                return ""
+            if any(c.isalnum() for c in n.name):
+                return n.name
+        at = index[top]
+    return ""
+
+
+def _name_groups(nodes: list[Node]) -> None:
+    index = {n.ref: i for i, n in enumerate(nodes)}
+    for i, n in enumerate(nodes):
+        if n.role in ("group", "radiogroup") and not n.name:
+            n.name = _question(nodes, i, index)
+
+
 def _name_fields(nodes: list[Node], unnamed: list[int]) -> None:
     """Page order. Two fields with the same words keep no name: the words do not tell them apart."""
     by_ref, index = {n.ref: n for n in nodes}, {n.ref: i for i, n in enumerate(nodes)}
@@ -114,6 +136,7 @@ def parse(snapshot: str, title: str = "", viewport_h: int | None = None) -> list
     nodes = [root]
     stack: list[tuple[int, Node]] = [(-1, root)]
     counts: dict[str, int] = {}
+    pointer: dict[str, bool] = {}
     unnamed: list[int] = []
     for line in snapshot.splitlines():
         m = _LINE.match(line)
@@ -142,18 +165,26 @@ def parse(snapshot: str, title: str = "", viewport_h: int | None = None) -> list
         k = counts[parent.ref] = counts.get(parent.ref, -1) + 1
         rect = _rect(attrs.get("box"))
         offscreen = bool(rect and viewport_h and (rect[3] <= 0 or rect[1] >= viewport_h))
+        inside = pointer.get(parent.ref, False)  # a list of suggestions: the hand is on the list, the words are its lines
+        acts = _actions(role, attrs)
+        if inside and not acts and "ref" in attrs and (name or text):
+            acts = ["click"]
         node = Node(attrs.get("ref") or f"{parent.ref}.{k}", parent.ref, parent.depth + 1, name or text,
-                    role, role, attrs.get("placeholder", ""), rect, offscreen, _actions(role, attrs))
+                    role, role, attrs.get("placeholder", ""), rect, offscreen, acts)
+        pointer[node.ref] = role not in _CLICK | _FIELDS and (inside or attrs.get("cursor") == "pointer")
         if role in _TYPE and not name:
             unnamed.append(len(nodes))
         nodes.append(node)
         stack.append((indent, node))
     _name_fields(nodes, unnamed)
+    _name_groups(nodes)
     nodes.sort(key=lambda n: n.depth)  # stable: DFS order within a level -> BFS
     return nodes
 
 
 class SnapshotSource:
+    whole = True
+
     def __init__(self, snapshot: str, title: str = "", viewport_h: int | None = None, key: str = "browser:main") -> None:
         self.key = key  # one discovery graph per browser window
         self._nodes = parse(snapshot, title, viewport_h)
@@ -192,4 +223,18 @@ if __name__ == "__main__":
     assert names(wrapped.replace("Email", "First Name")) == ["Asha", ""]  # the same words twice tell nothing
     assert names('  - text: City\n  - textbox "Town" [ref=e2]') == ["Town"]  # the page's own name wins
     assert names('  - button "Help" [ref=e2]:\n    - text: Help\n  - textbox [ref=e3]') == [""]
+    asked = """- generic [ref=e1]:
+  - generic [ref=e2]:
+    - generic [ref=e3]: Allowed to work?
+    - group [ref=e4]:
+      - button "Yes" [ref=e5]
+  - generic [ref=e6]:
+    - group [ref=e7]:
+      - button "Yes" [ref=e8]"""
+    assert [n.name for n in parse(asked) if n.role == "group"] == ["Allowed to work?", ""]  # nothing of its own: no guess
+    listed = {n.name: n.actions for n in parse("""- generic [ref=e1] [cursor=pointer]:
+  - generic [ref=e2]: Lisbon, PRT
+- button "Save" [ref=e3] [cursor=pointer]:
+  - generic [ref=e4]: Now""")}
+    assert listed["Lisbon, PRT"] == ["click"] and listed["Now"] == []
     print("snapshot self-check: PASS")

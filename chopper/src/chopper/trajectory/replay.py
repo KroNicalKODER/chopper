@@ -53,6 +53,7 @@ class _Run:
         self.clips: dict[str, str] = {}
         self.copied: dict[str, dict[str, Any]] = {}  # the same texts redacted and cut, for the result
         self.marks: dict[str, tuple[Any, str | None]] = {}  # copy step -> its place and what it held before the page was acted on
+        self.emptied: dict[str, str] = {}  # field the page emptied after it was typed -> its name
         self.params = params or {}
         self.sessions: dict[str, str] = {}
         self.desktops: list[str] = []  # hidden desktops this run opened
@@ -125,30 +126,43 @@ class _Run:
         want, end = norm(desc["path"]), time.monotonic() + replay_settings().element_wait_s
         hidden = "{{" in want.rsplit(" > ", 1)[-1]  # its own name was hidden: others may look the same
         marked = hidden and "mark" in desc
+        browser, nth = target.get("surface") == "browser", desc.get("nth")
+
+        def same_place(m: dict[str, Any]) -> bool:  # the first may gain or lose others behind it; any later one needs the same number
+            now = m.get("nth") or "1 of 1"
+            return now == nth or (nth.startswith("1 of ") and now.startswith("1 of "))
         while True:
             matches, page, more = [], 1, True
             while more:
                 data = _call(self.tools, "find_elements", {"target": target, "keywords": [desc["keyword"]], "page": page}).get("data") or {}
                 matches += [m for r in data.get("results") or [] for m in r["matches"]]
-                more, page = hidden and data.get("more"), page + 1
+                more, page = (hidden or nth) and data.get("more"), page + 1
             seen = [(m, {norm(m["path"]), norm(shown(m["path"]))}) for m in matches]  # what is hidden differs between processes
-            hit = [m for m in matches if name_mark(m["path"]) == desc["mark"]] if marked else \
-                  [m for m, paths in seen if want in paths] or \
+            there = [m for m in matches if name_mark(m["path"]) == desc["mark"]] if marked else \
+                    [m for m, paths in seen if want in paths] or \
+                    [m for m, paths in seen if " > " in want and want.split(" > ", 1)[1] in {p.split(" > ", 1)[-1] for p in paths}]  # another page title
+            hit = [m for m in there if same_place(m)] if nth and there else there or \
                   [m for m, paths in seen if want.rsplit(" > ", 1)[-1] in {p.rsplit(" > ", 1)[-1] for p in paths}] or \
                   [m for m in matches if not LEAF_NAME.search(want) and "type" in m["actions"]  # recorded before labels counted
                    and norm(m["path"]).rsplit(" > ", 1)[-1].split(' "')[0] == want.rsplit(" > ", 1)[-1]]
-            if hit or target.get("surface") != "browser" or time.monotonic() >= end:
+            if hit or not browser or time.monotonic() >= end:
                 break
             time.sleep(0.2)  # a page can show it a moment later
         words = [w for w in desc["keyword"].split() if len(w) >= 3]
         if not matches and len(words) > 1:  # renamed: offer elements sharing a word as repair candidates
             found = _call(self.tools, "find_elements", {"target": target, "keywords": words})
             matches = [m for r in (found.get("data") or {}).get("results") or [] for m in r["matches"]]
+        if there and not hit:
+            raise _Resolve(f"it was number {nth} that look the same, and now there are others; not guessing which", target, there[0]["ref"],
+                           keyword=desc["keyword"], path=desc["path"], candidates=[m["path"] for m in there])
+        if browser and not there and len({m["path"] for m in hit}) > 1:
+            raise _Resolve("not where it was recorded, and several of that name are elsewhere; not guessing which", target, hit[0]["ref"],
+                           keyword=desc["keyword"], path=desc["path"], candidates=[m["path"] for m in hit])
         if not hit:  # shortcut: page 1 only; elements beyond the first page are reported missing
             raise _Resolve("recorded element not found", target,
                            self.last_ref.get(target_key(target)) or (matches[0]["ref"] if matches else None),
                            keyword=desc["keyword"], path=desc["path"], candidates=[m["path"] for m in matches])
-        if target.get("surface") == "browser" and len(hit) > 1 and not LEAF_NAME.search(want) and "type" in hit[0]["actions"]:
+        if browser and len(hit) > 1 and not LEAF_NAME.search(want) and "type" in hit[0]["actions"]:
             raise _Resolve("several text fields without a name fit the recorded one; not guessing which", target, hit[0]["ref"],
                            keyword=desc["keyword"], path=desc["path"], candidates=[m["path"] for m in hit])
         if hidden and not marked and len({m["ref"] for m in hit}) > 1:
@@ -169,10 +183,11 @@ class _Run:
             elif args["window"] != self.shared:
                 self.browser_windows.add(args["window"])
 
-    def cleanup(self) -> list[dict[str, Any]]:
+    def cleanup(self, done: bool = False) -> list[dict[str, Any]]:
+        close = "close_done" if done and usertasks.current_batch() else "browser_close"
         out = [_call(self.tools, "end_session", {"session_id": s})
                for s in self.sessions.values() if s not in self.ended]
-        out += [_call(self.tools, "browser_close", {"window": w}) for w in sorted(self.browser_windows)]
+        out += [_call(self.tools, close, {"window": w}) for w in sorted(self.browser_windows)]
         return [{"ok": r["ok"], "error": r.get("error")} for r in out]
 
 
@@ -431,11 +446,19 @@ def _steps(store: ChopStore, run: _Run, run_id: str, slug: str, view: Any, start
                 where, mark = run.marks.get(spec.step_key, (None, None))
                 if mark and where == args.get("where"):
                     args["changed_from"] = mark
-            result = _await_user(_call(tools, spec.action, args))
+            done = "close_done" if spec.action == "browser_close" and usertasks.current_batch() else spec.action
+            result = _await_user(_call(tools, done, args))
         except _Resolve as exc:
             args, result, failed_at = None, err(Code.REPLAY, str(exc), exc.details), (exc.target, exc.anchor)
         except ChopperError as exc:
             args, result = None, err(exc.code, exc.message, exc.details)
+        if result.get("ok") and args and spec.surface == "browser":
+            if spec.action == "browser_type":
+                run.emptied.pop(args["ref"], None)
+            if gone := (result.get("data") or {}).get("emptied"):
+                run.emptied[gone["ref"]] = gone["field"]
+        if result.get("ok") and run.emptied and (index + 1 == len(view.steps) or view.steps[index + 1].action == "browser_close"):
+            result = err(Code.REPLAY, f"the page emptied {', '.join(run.emptied.values())} after it was typed: it probably takes only its own suggestions")
         ms = int((time.perf_counter() - t0) * 1000)
         passed = bool(result.get("ok"))
         report.append({"step_key": spec.step_key, "action": spec.action, "ok": passed, "duration_ms": ms})
@@ -484,7 +507,7 @@ def _steps(store: ChopStore, run: _Run, run_id: str, slug: str, view: Any, start
         clips.publish(run.clips)
     return ok({"run_id": run_id, "slug": slug, "version": view.version, "state": "completed",
                "model_calls": 0, "resumed_from": view.steps[start].step_key if start else None,
-               "steps": report, "copied": run.copied, "window": run.shared, "cleanup": run.cleanup()},
+               "steps": report, "copied": run.copied, "window": run.shared, "cleanup": run.cleanup(done=True)},
               duration_ms=int((time.perf_counter() - started) * 1000), run_id=run_id)
 
 

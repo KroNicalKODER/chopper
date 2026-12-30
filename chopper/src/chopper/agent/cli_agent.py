@@ -62,6 +62,7 @@ class CliAgentAdapter(Metered):
         self.extra_env = env or {}
         self.log = EventLog(store)
         self._meter(label, budget)
+        self._cap: float | None = None  # the running process stops by itself at this cost, also within a turn
         self._total_usd = 0.0  # the CLI reports a running total per process
         self.busy = False
         self._session_file = store.with_suffix(".session") if store else None
@@ -81,6 +82,9 @@ class CliAgentAdapter(Metered):
             argv += ["--model", cfg.model]
         if self.fast and cfg.fast_effort:
             argv += ["--effort", cfg.fast_effort]
+        self._cap = self.usage.left
+        if self._cap is not None:
+            argv += ["--max-budget-usd", f"{max(self._cap, 0.01):.4f}"]
         if self.session_id:
             argv += ["--resume", self.session_id]  # the process died: continue the same conversation
         LOGS_DIR.mkdir(parents=True, exist_ok=True)
@@ -98,6 +102,8 @@ class CliAgentAdapter(Metered):
         return proc
 
     def _deliver(self, message: str) -> None:
+        if self._cap is not None and self._total_usd >= self._cap and self._proc is not None:
+            self.stop()  # that process may spend nothing more; the user let it go on, so a new one does
         with self._lock:
             if self._proc is None or self._proc.poll() is not None:
                 self._proc = self._start()
@@ -120,7 +126,7 @@ class CliAgentAdapter(Metered):
         code = proc.wait()
         _note(f"pid {proc.pid} exited with code {code}" + (" while working" if self.busy else " while idle"))
         if self.busy:
-            self.log.add("error", text=f"agent process exited (code {code}); send again to resume")
+            self.log.add("error", text=f"agent process exited (code {code}); send again to resume", data={"crashed": True})
             self.busy = False
 
     def _handle(self, msg: dict[str, Any]) -> None:
@@ -143,11 +149,16 @@ class CliAgentAdapter(Metered):
                                  data={"id": c.get("tool_use_id")})
         elif kind == "result":
             total = msg.get("total_cost_usd")
+            cut = msg.get("subtype") == "error_max_budget_usd"
+            if cut and self._cap is not None:
+                total = max(total or 0.0, self._cap)  # it is used up, whatever small rest it reports
             turn = None if total is None else max(total - self._total_usd, 0.0)
             self._total_usd = total if total is not None else self._total_usd
             self._turn_done(not msg.get("is_error"), msg.get("result") or "", turn,
                             {"cost_usd": total, "turns": msg.get("num_turns")})
             self.busy = False
+            if cut:  # cut in the middle of its work: ask now, not at the next message
+                self.send("Go on where you stopped.")
 
     def stop(self) -> None:
         """Close stdin so the CLI and its MCP server end their sessions; kill the tree if it hangs."""

@@ -149,6 +149,9 @@ input::placeholder,textarea::placeholder{color:var(--fg3)}
 #teachbody .note{color:var(--fg2);margin:6px 0}
 #teachbody .btns{display:flex;gap:6px;margin:8px 0}
 .dirs{color:var(--fg2);font-size:12.5px;margin:6px 0 2px;white-space:pre-wrap}.dirform{margin:6px 0}.dirform textarea{width:100%;margin-bottom:6px}.dirform .btn{margin-right:6px}
+.runform{display:flex;flex-direction:column;gap:8px;margin:8px 0}.runform fieldset{border:1px solid var(--line);border-radius:6px;padding:8px 10px;display:flex;flex-direction:column;gap:7px;min-width:0}
+.runform legend{font:600 12px var(--mono);color:var(--fg2);padding:0 4px}.runform label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--fg2)}
+.runform label b{color:var(--fg);font-weight:600}.runform .row{display:flex;gap:6px;flex-wrap:wrap}.runnow{margin:6px 0;font-size:12.5px;color:var(--fg2);overflow-wrap:anywhere}.runnow .bad,.runform .bad{color:var(--bad)}.runform .note{margin:0;font-size:12px}.runform .bad:empty{display:none}
 #teachstate{color:var(--org);font:12px var(--mono)}
 .onscreen{display:flex;align-items:center;gap:8px;padding:6px 16px;border-top:1px solid var(--line);color:var(--fg2)}
 .onscreen span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -157,6 +160,11 @@ input::placeholder,textarea::placeholder{color:var(--fg3)}
 .task{padding:9px 12px;border-top:1px solid rgba(255,178,36,.25)}
 .task:first-child{border-top:0}
 .task p{margin:0 0 7px}.task .what{color:var(--fg2);font-size:12px;font-family:var(--mono);overflow-wrap:anywhere;margin-bottom:3px}.task .what:not(:has(+.what)){margin-bottom:9px}
+.task .why{color:var(--fg2);font-size:12px}
+.task .look{position:relative;margin:0 0 8px;border:1px solid var(--line2);border-radius:4px;overflow:hidden;width:fit-content;max-width:100%}
+.task .look img{display:block;max-width:100%;max-height:110px}
+.task .look span{position:absolute;outline:3px solid #ff7a00;outline-offset:2px;border-radius:3px;box-shadow:0 0 0 2000px rgba(8,14,26,.45);pointer-events:none}
+.task details{margin:0 0 8px;font-size:12px;color:var(--fg2)}.task summary{cursor:pointer;margin-bottom:4px}
 .task .row{display:flex;flex-wrap:wrap;gap:6px}
 .task .st{color:var(--fg2);font-size:12px;margin:6px 0 0}.task .st:empty{display:none}
 .task.lapsed .st{color:var(--fg);font-size:13px;margin:0 0 7px}
@@ -177,9 +185,9 @@ input::placeholder,textarea::placeholder{color:var(--fg3)}
 .seg button+button{border-left:1px solid var(--line2)}
 #demobar{display:none;gap:8px;align-items:center}#demobar.on{display:flex}
 #chaos[aria-pressed=true]{border-color:var(--bad);color:var(--bad)}
-#grid{display:grid;gap:12px;padding:12px;min-height:0;min-width:0;
-  grid-template-columns:repeat(var(--cols,1),minmax(0,1fr));grid-template-rows:repeat(var(--rows,1),minmax(0,1fr))}
-#grid.stage{grid-template-rows:minmax(0,1fr) 150px}
+#grid{display:grid;gap:12px;padding:12px;min-height:0;min-width:0;overflow:hidden auto;
+  grid-template-columns:repeat(var(--cols,1),minmax(0,1fr));grid-template-rows:repeat(var(--rows,1),minmax(min(230px,100%),1fr))}
+#grid.stage{grid-template-rows:minmax(calc(100% - 162px),1fr);grid-auto-rows:150px}
 #grid>.empty{grid-column:1/-1;align-self:center;justify-self:center;max-width:420px;padding:0}
 .empty-big{display:flex;flex-direction:column;align-items:center;gap:10px;color:var(--fg2)}
 .empty-big svg{width:44px;height:44px;color:var(--line2);stroke-width:1.4}
@@ -187,7 +195,7 @@ input::placeholder,textarea::placeholder{color:var(--fg3)}
 .empty-big .row{display:flex;gap:8px;margin-top:6px}
 .card{display:grid;grid-template-rows:auto minmax(0,1fr) auto;grid-template-columns:minmax(0,1fr);background:#0a121e;border:1px solid var(--line);border-radius:4px;overflow:hidden;min-height:0;min-width:0}
 .card.hidden,.card.gone{display:none}
-.card.main{grid-column:1/-1;grid-row:1}.card.thumb{grid-row:2}
+.card.main{grid-column:1/-1;grid-row:1}
 .card.linked{outline:2px solid var(--org);outline-offset:2px}
 .card.needs{outline:2px solid var(--warn);outline-offset:2px}
 .card.main.needs{outline-color:var(--warn)}
@@ -630,7 +638,8 @@ function render(){
   if(focused&&!shown.some(([k])=>k===focused))focused=null;
   const stage=!!focused&&shown.length>1;
   grid.classList.toggle('stage',stage);
-  const n=shown.length, cols=stage?Math.max(n-1,3):n<=1?1:n<=4?2:n<=9?3:4;
+  const n=shown.length, fit=px=>Math.max(1,Math.floor((grid.clientWidth-12)/(px+12)));
+  const cols=stage?Math.min(Math.max(n-1,3),fit(170)):n<=1?1:n<=4?2:Math.min(n<=9?3:4,Math.max(2,fit(230)));
   grid.style.setProperty('--cols',cols);grid.style.setProperty('--rows',stage?2:Math.max(1,Math.ceil(n/cols)));
   for(const [k,r] of cards){
     const main=stage&&k===focused, thumb=stage&&k!==focused;
@@ -646,6 +655,7 @@ function render(){
   if(cardsMoved)cardsMoved();
   drawTasks();  // a request may have come before its screen
 }
+addEventListener('resize',()=>render());
 $('lay-grid').onclick=()=>{focused=null;render();};
 $('lay-focus').onclick=()=>{if(focused)return;const first=[...cards].find(([,r])=>!r.el.classList.contains('gone'));if(first){focused=first[0];render();}};
 async function getj(u){return (await fetch(u,{cache:'no-store'})).json();}
@@ -779,8 +789,30 @@ function strip(r,latest){
   row.onclick=toggle;row.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggle();}};
   return row;
 }
+let runOf=null;  // the open Run form {slug, rows, msg}: kept here, so a new list does not lose what was typed
+function runForm(c,again){
+  const need=c.run.inputs,f=el('form','runform');f.setAttribute('aria-label','Run '+c.slug);
+  runOf.rows.forEach((r,n)=>{const s=el('fieldset');s.appendChild(el('legend',null,runOf.rows.length>1?'Run '+(n+1):'Values for this run'));
+    for(const i of need){const l=el('label');const x=el('input');x.value=r[i]||'';x.autocomplete='off';x.oninput=()=>{r[i]=x.value;};l.append(el('b',null,i.replace(/_/g,' ')),x);s.appendChild(l);}
+    if(runOf.rows.length>1){const b=el('button','btn q','Remove');b.type='button';b.setAttribute('aria-label','Remove run '+(n+1));b.onclick=()=>{runOf.rows.splice(n,1);again();};s.appendChild(b);}
+    f.appendChild(s);});
+  const row=el('div','row'),go=el('button','btn p',runOf.rows.length>1?'Run all '+runOf.rows.length:'Run'),add=el('button','btn','Add row'),no=el('button','btn','Cancel'),m=el('p','note bad',runOf.msg||'');
+  go.type='submit';add.type=no.type='button';m.setAttribute('role','alert');
+  add.onclick=()=>{runOf.rows.push({});again('fieldset:last-of-type input');};no.onclick=()=>{runOf=null;again();};
+  f.onsubmit=async e=>{e.preventDefault();go.disabled=true;const r=await post('/api/chops/run',{slug:c.slug,rows:runOf.rows});if(r.ok)runOf=null;else runOf.msg=r.error||'could not start';again();};
+  row.append(go,add,no);f.append(row,el('p','note',(c.run.may_send?'Anything it sends waits for your OK in Tasks. ':'')+'No passwords here: save them in the Vault.'),m);return f;
+}
+function runNow(c){
+  const n=c.run.now,d=el('div','runnow');d.setAttribute('role','status');
+  if(n.state!=='done'){d.append(el('span',null,n.state==='stopping'?'Stopping before the next step… ':'Running'+(n.rows>1?' '+n.rows+' times':'')+', see the Board. '));
+    if(n.state==='running'){const b=el('button','btn q','Stop');b.type='button';b.onclick=()=>post('/api/chops/run',{slug:c.slug,stop:true});d.appendChild(b);}return d;}
+  if(n.error){d.appendChild(el('span','bad','Could not run: '+n.error));return d;}
+  const good=n.results.filter(r=>r.ok).length;
+  d.appendChild(el('span',null,(n.rows>1?good+' of '+n.rows+' runs completed':good?'Completed':'Not completed')+' in '+n.seconds+' s, without AI.'));
+  n.results.forEach((r,i)=>{if(!r.ok)d.appendChild(el('div','bad',(n.rows>1?'Run '+(i+1)+': ':'')+r.text));});return d;
+}
 async function chops(news){
-  if(document.activeElement&&document.activeElement.closest&&document.activeElement.closest('.dirform'))return;  // being edited
+  if(document.activeElement&&document.activeElement.closest&&document.activeElement.closest('.dirform,.runform'))return;  // being edited
   if(!news)try{news=await getj('/api/chops');}catch(e){return;}
   const {chops:data,files}=news;
   if(same('chops',data,files))return;
@@ -805,7 +837,14 @@ async function chops(news){
       const done=()=>{built.delete('chops');x.blur();document.activeElement&&document.activeElement.blur();chops();};no.onclick=done;
       f.append(x,ok,no,m);f.onsubmit=async e=>{e.preventDefault();const r=await post('/api/chops/directions',{slug:c.slug,directions:x.value});if(r.ok)done();else m.textContent=r.error||'could not save';};
       dv.replaceWith(f);ed.remove();x.focus();};
-    d.append(tree,dv,ed);box.appendChild(d);
+    d.append(tree,dv,ed);
+    if(c.run){const again=async at=>{built.delete('chops');document.activeElement&&document.activeElement.blur();await chops();const x=at&&document.querySelector('.runform '+at);x&&x.focus();};
+      if(c.run.now)d.appendChild(runNow(c));
+      if(runOf&&runOf.slug===c.slug)d.appendChild(runForm(c,again));
+      else if(!c.run.now||c.run.now.state==='done'){const b=el('button','btn p','Run');b.type='button';b.setAttribute('aria-label','Run '+c.slug);
+        b.onclick=async()=>{runOf={slug:c.slug,rows:[{}]};if(!c.run.inputs.length){const r=await post('/api/chops/run',{slug:c.slug,rows:[{}]});if(r.ok)runOf=null;else runOf.msg=r.error;}again('input');};
+        ed.before(b,' ');}}
+    box.appendChild(d);
   }
 }
 
@@ -940,7 +979,15 @@ function taskEl(t){
     if(sent.has(t.id))d.appendChild(waiting(waitText(sent.get(t.id))));
     else{const r=el('div','row');const b=el('button','btn p','Answer');b.type='button';b.onclick=()=>atEnd(t);r.appendChild(b);d.appendChild(r);}
     return d;}
-  if(t.kind!=='picture')for(const [k,v] of Object.entries(t.detail||{}))d.appendChild(el('p','what',k+': '+(typeof v==='string'?v:JSON.stringify(v))));
+  const said=t.kind==='approve'&&/^(\S+) "([\s\S]*)"$/.exec(t.detail?.element||'');
+  if(said&&t.state!=='lapsed'){  // what, where and why in one line each; the full text is one click away
+    const name=said[2].length>70?said[2].slice(0,70)+'…':said[2], at=t.reason.lastIndexOf("' ");let host='';try{host=new URL(t.detail.url).host.replace(/^www\./,'');}catch(e){}
+    head.replaceChildren(el('b',null,KIND_TEXT.approve),': '+t.detail.action+' '+said[1]+' “'+name+'”'+(host?' on '+host:''));
+    if(at>0)d.appendChild(el('p','why','Asked because it '+t.reason.slice(at+2)+'.'));
+    if(t.look){const f=el('div','look'), i=el('img'), m=el('span');i.src='/api/tasks/look?id='+encodeURIComponent(t.id);i.alt='The part of the page with “'+name+'”, framed';
+      i.onerror=()=>f.remove();[m.style.left,m.style.top,m.style.width,m.style.height]=t.look.box.map(v=>(v*100)+'%');f.append(i,m);d.appendChild(f);}
+    const more=el('details'), rows=Object.entries(t.detail).map(([k,v])=>el('p','what',k+': '+v));more.append(el('summary',null,'Details'),...rows);d.appendChild(more);}
+  else if(t.kind!=='picture')for(const [k,v] of Object.entries(t.detail||{}))d.appendChild(el('p','what',k+': '+(typeof v==='string'?v:JSON.stringify(v))));
   if(t.state==='running'){d.appendChild(waiting('Approved. Chopper is doing it now…'));return d;}
   if(sent.has(t.id)){d.appendChild(waiting(waitText(sent.get(t.id))));return d;}
   const row=el('div','row');
@@ -1062,12 +1109,12 @@ async function tasks(r){
   const here=t=>t.batch||t.screen.startsWith('agent:');  // no screen of its own: the Tasks view opens and shows it, no notice needed
   if(fresh.length){chime();for(const t of fresh.filter(t=>!AT_END.includes(t.kind)&&!here(t)).slice(0,3))toast(t);}
   knownTasks=new Set(open.map(t=>t.id));
-  document.title=(open.length?'('+open.length+') ':'')+'Chopper';
   for(const k of nodes.keys())if(!knownTasks.has(k)){nodes.delete(k);drafts.delete(k);}
   for(const d of document.querySelectorAll('.toast[data-task]'))if(!knownTasks.has(d.dataset.task)||sent.has(d.dataset.task))d.remove();
   drawTasks();
   if((first?open:fresh).some(t=>t.batch||t.screen.startsWith('agent:')&&!AT_END.includes(t.kind)))showView('view-tasks');
 }
+const still=t=>!sent.has(t.id)||sent.get(t.id).decision==='show';  // answered ones no longer count, even while Chopper still acts on the click
 function drawTasks(){
   askAtEnd();
   const open=lastTasks.filter(t=>t.kind!=='close_windows'||jobCards(t).length);
@@ -1078,7 +1125,7 @@ function drawTasks(){
   }
   for(const [k,rec] of cards){
     const ts=byCard.get(k)||[];rec.tasks.hidden=!ts.length;rec.el.classList.toggle('needs',ts.length>0);
-    rec.tsum.textContent='Tasks for you ('+ts.length+')';
+    rec.tsum.textContent='Tasks for you ('+ts.filter(still).length+')';
     const sig=ts.map(taskSig).join();if(!held&&rec.tlist.dataset.sig!==sig){rec.tlist.dataset.sig=sig;place(rec.tlist,ts.map(taskNode));}
   }
   const list=$('otherlist'), groups=[...batches.values()];
@@ -1088,10 +1135,12 @@ function drawTasks(){
   if(on.dataset.sig!==osig){on.dataset.sig=osig;on.replaceChildren(...[...byCard].map(([k,ts])=>{
     const d=el('div','onscreen');d.append(icon('tasks'),el('span',null,ts.length+' under screen '+cards.get(k).b.textContent));
     const b=el('button','btn','Show');b.type='button';b.onclick=()=>{focused=k;render();};d.appendChild(b);return d;}));}
+  const n=open.filter(still).length;
+  document.title=(n?'('+n+') ':'')+'Chopper';
   $('tasksempty').hidden=open.length>0||$('untold').childElementCount>0;
-  $('taskssub').textContent=open.length?String(open.length):'';
-  $('navtasks').hidden=!open.length;$('navtasks').textContent=open.length;
-  $('taskcount').textContent=open.length+' task'+(open.length===1?'':'s');$('taskcount').classList.toggle('on',open.length>0);
+  $('taskssub').textContent=n?String(n):'';
+  $('navtasks').hidden=!n;$('navtasks').textContent=n;
+  $('taskcount').textContent=n+' task'+(n===1?'':'s');$('taskcount').classList.toggle('on',n>0);
 }
 // Background agents: workers the main agent started, each with its own windows; the user can stop any of them
 const STATE_LABEL={queued:'queued',running:'running',waiting_user:'waiting for you',done:'done',stopped:'stopped',failed:'failed'};
@@ -1334,7 +1383,7 @@ async function teachPanel(t){
     f.onsubmit=async e=>{e.preventDefault();const params={};for(const [i,c,n] of picks)if(c.checked)params[i]=n.value.trim();
       const r=await post('/api/teach',{action:'save',slug:slug.value.trim(),title:title.value.trim(),params,directions:dir.value});
       if(r.ok){teachKey='';await teachPanel();$('teachbody').prepend(el('p','note','Saved "'+r.slug+'" v'+r.version+
-        (r.params.length?' with inputs '+r.params.join(', ')+'. Ask the agent to run it for a list of values.':'.')));chops();}
+        (r.params.length?' with inputs '+r.params.join(', ')+'. Run it with other values in the Chops view, or ask the agent.':'.')));chops();}
       else msg.textContent=(r.error&&r.error.message)||'could not save';};
     body.append(ol,f,msg);
   }

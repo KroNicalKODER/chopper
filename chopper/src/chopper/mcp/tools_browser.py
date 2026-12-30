@@ -216,15 +216,20 @@ def register(server) -> None:
             "Pick an option in a dropdown (a native <select>, role combobox) by ref from find_elements: value is the "
             "option's visible text (or its value attribute); read back. Placeholders are resolved inside Chopper. A "
             "custom dropdown (a div list) is refused: browser_click it, then find_elements and click the option. "
+            "Choosing 'I agree' needs the user's approval. "
             + _NO_SNAPSHOT
         ),
     )
     def browser_select_option(ref: str, value: str, window: str = "main") -> dict[str, Any]:
+        args = {"ref": ref, "value": value, "window": window}
         try:
             value = get_redactor().resolve(value)
         except ChopperError as exc:
             return err(exc.code, exc.message, exc.details)
-        return redact_result(surface.select_option(ref, value, window))
+        out = guarded.ask("browser_select_option", args, surface.select_option(ref, value, window),
+                          lambda: surface.select_option(ref, value, window, guarded=False), _show(window),
+                          fingerprint=lambda: surface.fields_hash(window))
+        return redact_result(out)
 
     @server.tool(
         name="browser_check",
@@ -282,7 +287,7 @@ def register(server) -> None:
         name="read_document",
         structured_output=False,
         description=(
-            "Read a file the user gave you (ask_user_for_file) or one you made. PDF, Word (.docx) and any text file (CSV, "
+            "Read a file the user gave you (ask_user_for_file), one the browser downloaded or one you made. PDF, Word (.docx), Excel (.xlsx, as CSV) and any text file (CSV, "
             "Markdown, JSON, code...) come as redacted text: names, contacts and places are placeholders; pass them on "
             "unchanged, also as params of replay_many. At most max_chars from offset; if data.next_offset is set, call again "
             "for the rest. A picture file comes as a picture, not redacted: do not repeat private details from it unless "

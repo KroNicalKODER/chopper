@@ -91,6 +91,15 @@ def path_of(graph: Graph, ref: str) -> str:
     return " > ".join(labels)
 
 
+def nth_of(graph: Graph, ref: str) -> str | None:
+    """"2 of 3" when several elements one can act on show the same path; page order, whatever is scrolled into view."""
+    node, path = graph[ref], shorten_labels(path_of(graph, ref))
+    label = shorten_labels(_label(node))
+    twins = [r for r, n in graph.items() if n.role == node.role and n.actions and shorten_labels(_label(n)) == label
+             and shorten_labels(path_of(graph, r)) == path] if node.actions and node.name else []  # nameless: the place alone proves nothing
+    return f"{twins.index(ref) + 1} of {len(twins)}" if len(twins) > 1 else None
+
+
 def score(node: Node, keyword: str) -> float:
     kw = keyword.strip().casefold()
     name = node.name.strip().casefold()
@@ -124,19 +133,21 @@ def is_perfect(node: Node, keyword: str) -> bool:
     return node.name.strip().casefold() == keyword.strip().casefold() and bool(node.actions)
 
 
-def _public(graph: Graph, ref: str, s: int | None = None) -> dict[str, Any]:
+def _public(graph: Graph, ref: str, s: int | None = None, whole: bool = False) -> dict[str, Any]:
     node = graph[ref]
     out: dict[str, Any] = {"ref": ref, "path": path_of(graph, ref), "actions": node.actions}
     if s is not None:
         out["score"] = s
     if node.offscreen:
         out["offscreen"] = True
+    if whole and (nth := nth_of(graph, ref)):
+        out["nth"] = nth
     return out
 
 
 def find(source: TreeSource, keywords: list[str], page: int = 1) -> dict[str, Any]:
     size = discovery_settings().find_page_size
-    graph, complete = build(source, keywords, early_stop=page == 1)
+    graph, complete = build(source, keywords, early_stop=page == 1 and not source.whole)
     start = (page - 1) * size
     results, more = [], []
     for kw in keywords:
@@ -147,7 +158,7 @@ def find(source: TreeSource, keywords: list[str], page: int = 1) -> dict[str, An
             more.append(kw)
         if not chunk:
             continue  # no match: omit, costs no tokens
-        results.append({"keyword": kw, "matches": [_public(graph, ref, round(s)) for s, ref in chunk]})
+        results.append({"keyword": kw, "matches": [_public(graph, ref, round(s), source.whole) for s, ref in chunk]})
     return {"results": results, "more": more, "page": page,
             "searched_nodes": len(graph), "complete": complete}
 
@@ -197,10 +208,10 @@ def near(source: TreeSource, ref: str, keywords: list[str] | None = None, contro
                     else "parent" if r == target.parent else "near")
         ranked.append((_gap(target.rect, node.rect) + _NEAR_PENALTY[relation], r, relation))
     ranked.sort()
-    items = [{**_public(graph, r), "relation": rel, "direction": _direction(target.rect, graph[r].rect),
+    items = [{**_public(graph, r, whole=source.whole), "relation": rel, "direction": _direction(target.rect, graph[r].rect),
               "gap_px": round(g - _NEAR_PENALTY[rel])}
              for g, r, rel in ranked[:max(1, min(limit, 20))]]
-    return {"target": _public(graph, ref), "near": items}
+    return {"target": _public(graph, ref, whole=source.whole), "near": items}
 
 
 def fingerprint(graph: Graph) -> str:

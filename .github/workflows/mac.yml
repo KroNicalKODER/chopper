@@ -60,8 +60,8 @@ jobs:
             artifacts
             *.log
 
-  # does Chopper itself make the Mac ask "Allow Python to find devices on local networks?"
-  popup:
+  # windows that are put away, on three kinds of Mac
+  windows:
     # three kinds of Mac: GitHub often has none free of one kind
     strategy:
       fail-fast: false
@@ -72,16 +72,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/chopper
-      - name: Chopper alone, no test servers and no name look-up
-        run: |
-          mkdir -p shots; screencapture -x shots/1_before.png
-          python chopper/probes/mac_popup.py
-          screencapture -x shots/2_after_chopper.png
-      - name: For comparison, the look-up it no longer does
-        if: ${{ !cancelled() }}
-        run: |
-          python -c "import socket; socket.getfqdn('127.0.0.1')"
-          sleep 3; screencapture -x shots/3_after_look_up.png
       - name: Do windows that are put away stay away, private Chromium
         if: ${{ !cancelled() }}
         run: python -m playwright install chromium | tail -1; python chopper/probes/window_states.py shots/chromium
@@ -102,7 +92,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: popup-${{ matrix.os }}
+          name: windows-${{ matrix.os }}
           path: |
             shots
             *.log

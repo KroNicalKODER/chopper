@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import zipfile
 import time
 from pathlib import Path
 
@@ -32,6 +33,25 @@ def check(name, cond):
     print(f"{'PASS' if cond else 'FAIL'}: {name}", flush=True)
 
 
+def excel(path):
+    """A small Excel file: a date, a code with a leading zero, an empty cell, a hidden sheet, a second sheet."""
+    ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+    sheet = lambda cells: f"<worksheet {ns}><sheetData>{cells}</sheetData></worksheet>"
+    word = lambda ref, n: f'<c r="{ref}" t="s"><v>{n}</v></c>'
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("xl/workbook.xml", f'<workbook {ns}><sheets><sheet name="Orders" r:id="a"/><sheet name="Old" state="hidden" r:id="b"/>'
+                                      f'<sheet name="Notes" r:id="c"/></sheets></workbook>')
+        z.writestr("xl/_rels/workbook.xml.rels", "<Relationships>" + "".join(
+            f'<Relationship Id="{i}" Target="worksheets/sheet{n}.xml"/>' for n, i in enumerate("abc", 1)) + "</Relationships>")
+        z.writestr("xl/styles.xml", f'<styleSheet {ns}><numFmts><numFmt numFmtId="164" formatCode="00000"/></numFmts><cellXfs>'
+                                    '<xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="164"/></cellXfs></styleSheet>')
+        z.writestr("xl/sharedStrings.xml", f"<sst {ns}>" + "".join(f"<si><t>{t}</t></si>" for t in ("coffee", "first", "code", "price", "Roast, dark", "OLDPRICE", "call back")) + "</sst>")
+        z.writestr("xl/worksheets/sheet1.xml", sheet(f'<row r="1">{word("A1", 0)}{word("B1", 1)}{word("C1", 2)}{word("E1", 3)}</row><row r="2">{word("A2", 4)}'
+                                                     '<c r="B2" s="1"><v>46391</v></c><c r="C2" s="2"><v>1067</v></c><c r="E2"><v>12.5</v></c></row>'))
+        z.writestr("xl/worksheets/sheet2.xml", sheet(f'<row r="1">{word("A1", 5)}</row>'))
+        z.writestr("xl/worksheets/sheet3.xml", sheet(f'<row r="1">{word("A1", 6)}</row>'))
+
+
 def files():
     src = RUN / "mine"
     src.mkdir()
@@ -44,6 +64,7 @@ def files():
     photo.save(src / "photo.jpg", exif=exif)
     logo = Image.new("RGBA", (200, 100), (0, 0, 0, 0))
     logo.save(src / "logo.png")
+    excel(src / "orders.xlsx")
     (src / "archive.zip").write_bytes(b"PK\x03\x04\0\0\0\0")
     (src / "tool.exe").write_bytes(b"MZ\0\0")
     return src
@@ -108,6 +129,9 @@ async def main():
             check("7 see-through parts of a picture are white", image and Image.open(io.BytesIO(image)).getpixel((5, 5)) == (255, 255, 255))
             out, image = await call("read_document", file=await give("archive.zip"))
             check(f"8 a file that is no text is refused with a way out ({out['error']['message'][:50]})", not out["ok"] and not image)
+            out, _ = await call("read_document", file=await give("orders.xlsx"))
+            check("12 an Excel file is read as its cells are seen, the hidden sheet is not", out["ok"] and '"Roast, dark",2027-01-04,01067,,12.5' in out["data"]["text"]
+                  and "call back" in out["data"]["text"] and "OLDPRICE" not in out["data"]["text"])
             await b.close()
         (RUN / "resumes").mkdir(exist_ok=True)
         Image.new("RGB", (50, 50)).save(RUN / "resumes" / "own.png")
@@ -121,7 +145,7 @@ async def main():
     finally:
         app.terminate()
     print(f"{sum(CHECKS)}/{len(CHECKS)} checks passed; artifacts in {RUN}")
-    return len(CHECKS) == 11 and all(CHECKS)
+    return len(CHECKS) == 12 and all(CHECKS)
 
 
 ok = asyncio.run(main())

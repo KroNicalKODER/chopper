@@ -12,6 +12,7 @@ from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 
+from .. import __version__
 from ..core import first_run
 from ..core.logging_setup import get_logger
 from ..core.paths import DOWNLOADS_DIR, LOGS_DIR, ensure_dirs
@@ -57,7 +58,7 @@ def build_server() -> MCPServer:
     server = MCPServer(
         name="chopper",
         title="Chopper OS automation",
-        version="0.1.1",
+        version=__version__,
         instructions=INSTRUCTIONS,
         lifespan=_lifespan,
     )

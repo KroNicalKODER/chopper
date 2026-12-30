@@ -52,7 +52,9 @@ class BrowserSettings(BaseSettings):
     wait_timeout_s: float = 30.0  # browser_wait default and most
     wait_max_s: float = 300.0
     wait_poll_s: float = 0.25
+    moved_chars: int = 120  # when browser_wait gives up: how much of the text around the last change it names
     quiet_s: float = 2.0  # browser_wait without text: unchanged this long = finished
+    counter_ticks: int = 3  # browser_wait without text: from then on a change of digits only is a running counter, not news
     copy_idle_s: float = 60.0  # browser_copy_text gives up when nothing (new) shows for this long; wait_max_s in all
     chrome_path: str = ""  # "" = the standard places
     chrome_standard_paths: tuple[str, ...] = (*(rf"{d}\Google\Chrome\Application\chrome.exe" for d in (
@@ -66,9 +68,11 @@ class BrowserSettings(BaseSettings):
     nav_timeout_ms: int = 30000
     op_timeout_s: float = 90.0
     wait_until: Literal["load", "domcontentloaded", "networkidle", "commit"] = "load"
+    slow_parts_ms: int = 15000  # once a page's content is there, its images and ads get at most this long
     load_look_ms: int = 1000  # while a page loads, its live picture is drawn this often
     settle_ms: int = 500  # after an action the page gets at most this long to settle ...
     quiet_ms: int = 150  # ... and less when nothing changed for this long and nothing is loading
+    look_margin_px: int = 120  # how much of the page around a button the question's picture shows (half of it above and below)
     new_tab_wait_s: float = 8.0  # after a click on a link that opens a new tab, the tab gets this long to appear
     allowed_schemes: tuple[str, ...] = ("http", "https")
     # Only with channel "msedge": Edge's own services and telemetry, seen in a 30 s idle capture (2026-10-31) plus its
@@ -147,6 +151,7 @@ class ProfileSettings(BaseSettings):
     profile_dir: str = ""  # "" = data/profile: the user's base resume and answers.md
     resumes_dir: str = ""  # "" = data/resumes: documents made by make_document
     files_dir: str = ""  # "" = data/files: text files written by save_text
+    sheet_max_mb: int = 100  # an Excel file unpacked; larger ones are refused
     uploads_dir: str = ""  # "" = data/uploads: files the user handed over through a "file" task
     upload_max_mb: float = 15.0
     refused_types: tuple[str, ...] = (".exe", ".msi", ".com", ".scr", ".lnk")  # programs; every other file is taken
@@ -168,9 +173,12 @@ class GuardSettings(BaseSettings):
     # whole button names that only open or move through a form (LinkedIn Easy Apply's steps): not held
     safe_names: tuple[str, ...] = ("easy apply", "apply now", "next", "continue", "review", "back", "previous",
                                    "start application")
+    search_names: tuple[str, ...] = ("search", "find", "search forms", "search site", "find results")  # the button of a form that only looks something up
     approve_timeout_s: float = 600.0  # a replay waits this long for an approval, then stops safely
     network_backstop: bool = True  # block a form sent by a page (non-GET navigation) that no approval covered
     trusted_sites: tuple[str, ...] = ()  # hosts whose form sends the backstop lets through, e.g. "duckduckgo.com"
+    tracker_sends: tuple[str, ...] = ("www.facebook.com/tr",)  # hidden forms of ad trackers: always blocked, never asked about
+    link_words: int = 8  # a link with a longer text is a whole product box: a risky word somewhere in it does not count
     allow_s: float = 10.0  # after an approved action, its own form send is let through for this long
 
 
@@ -194,7 +202,11 @@ class AgentSettings(BaseSettings):
     max_workers: int = 3  # background worker agents running at once; more queue (user decision 2026-11-04)
     # usage at API prices as the agent CLI reports it; 0 = no budget. At a pause the next turn waits for the user (B24)
     chat_budget_usd: float = Field(5.0, ge=0)
-    worker_budget_usd: float = Field(2.0, ge=0)
+    worker_budget_usd: float = Field(2.0, ge=0)  # at most; a chat's workers share what is left of the chat's budget
+    worker_restarts: int = 1  # a worker whose process died is started again this often and goes on from its findings
+    worker_keep_days: float = 3.0  # states and findings of ended workers are deleted after this
+    ipc: tuple[str, ...] = Field(("file",), min_length=1)  # how agents exchange them (core/agent_ipc.py): all are written, the first is read
+    worker_min_usd: float = Field(0.1, ge=0)  # with a smaller share a worker is not started
     budget_notices: tuple[int, ...] = (10, 20, 30, 40)  # percent of the budget
     budget_pauses: tuple[int, ...] = Field((50, 100), min_length=1)
     stub_cost_usd: float = 0.0  # stub adapter only: what a turn reports as its cost
@@ -213,6 +225,7 @@ class ReplaySettings(BaseSettings):
 
     element_wait_s: float = 2.0  # a page gets this long to show a recorded element
     max_parallel: int = 4  # replay_many runs at most this many Chops at once
+    form_max_rows: int = 50  # rows of one start of the app's Run form
     directions_max_chars: int = 2000  # the user's directions for one Chop
     job_max_steps: int = 300  # a longer job cannot be offered as a Chop when it ends
 

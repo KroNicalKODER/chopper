@@ -12,7 +12,6 @@ import os
 import queue
 import re
 import socketserver
-import sqlite3
 import sys
 import threading
 import time
@@ -23,19 +22,19 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from ..core import eventlog
-from ..core.paths import CHOPPER_DB, DATA_DIR, LOGS_DIR, RUN_SCREENS_DIR, WATCHED_FILE, ensure_dirs
+from ..core.paths import DATA_DIR, LOGS_DIR, RUN_SCREENS_DIR, WATCHED_FILE, ensure_dirs
 import psutil
 
-from ..agent import AgentAdapter, catalog, connect, make_adapter, remember_user_text
+from ..agent import NEWS, AgentAdapter, catalog, connect, make_adapter, remember_user_text
 from ..db.store import SqliteChopStore
-from ..core.changes import Signal, watch
+from ..core.changes import Signal, watch, when_ended
 from ..core.osys import open_file
 from ..core import first_run, pictures, usertasks, workers
 from ..core.settings import agent_settings, browser_settings, profile_settings, replay_settings, tasks_settings
 from ..surfaces.browser import bridge, documents, surface
 from ..surfaces.browser.surface import FRAME_GLOB, frame_file
 from ..surfaces.desktop import AVAILABLE as DESKTOP, sessions
-from . import lock, settings
+from . import form_runs, lock, settings
 from ..trajectory import offer, teach
 from ..packs import engine
 from ..db import vault_store
@@ -87,11 +86,11 @@ _watch_since = 0.0
 
 
 def _watching() -> None:
-    """Someone looks: Chopper's browser windows draw pictures (they stop on their own soon after the last call)."""
+    """Chopper's browser windows draw pictures while a page is in front of someone, and for a moment after each call."""
     global _watch_since
     if not surface.watched():
         _watch_since = time.time()
-    WATCHED_FILE.touch()
+    WATCHED_FILE.write_text(str(os.getpid()) if any(list(_visible.values())) else "")
 
 
 def _mtime(path: Path) -> float | None:
@@ -159,17 +158,22 @@ class Feed:
                         if "jpeg" in msg:
                             self.jpeg = base64.b64decode(msg["jpeg"])
                             self.pictures += 1
+                        news = not self.ts or self.windows != msg.get("windows", [])
                         self.windows, self.ts = msg.get("windows", []), msg.get("ts", 0.0)
                         self.had_windows = self.had_windows or bool(self.windows)
                     elif msg.get("type") == "error":
-                        self.error = str(msg.get("detail", ""))
+                        self.error, news = str(msg.get("detail", "")), True
                     self.cond.notify_all()
+                if news:
+                    HUB.poke("screens")
         except Exception as exc:
             self.error = f"{type(exc).__name__}: {exc}"
         finally:
             if self.alive:
                 _ended_at[self.desktop] = time.monotonic()
             self.stop()
+            _screens_gone()
+            threading.Timer(settings.LET_GO_S + 0.2, _screens_gone).start()  # by then the desktop is gone, or gets a new capture
 
     def stop(self) -> None:
         if not self.alive:
@@ -190,6 +194,10 @@ _feeds_lock = threading.Lock()
 _feeds_there = threading.Event()  # the reaper sleeps while there is none
 _ended_at: dict[str, float] = {}  # desktop -> when its last capture ended by itself
 _closed: set[str] = set()  # screens the user closed: a new capture would only keep the empty desktop alive
+
+
+def _screens_gone() -> None:
+    HUB.poke("screens", "tasks")  # tasks: a finished job's question ends with its last window
 
 
 def get_feed(desktop: str) -> Feed:
@@ -401,11 +409,36 @@ def _chat_list() -> list[dict]:
     return out
 
 
+def _chat_of(pid: int) -> AgentAdapter | None:
+    """The chat whose agent runs that MCP server."""
+    from ..agent import StubAdapter
+    with _chats_lock:
+        chats = list(_chats.values())
+    if len(chats) == 1 and isinstance(chats[0], StubAdapter):
+        return chats[0]
+    return next((ad for ad in chats if pid in (adapter_pids(ad) or ())), None)
+
+
+_held_back = threading.Event()  # a finished task waits for its agent to end its turn
+
+
+def _agent_news() -> None:
+    HUB.poke("chats", "chat", "agents")
+    POOL.changed.bump()
+    if _held_back.is_set():
+        _tasks_changed.bump()
+
+
+def _process_ended() -> None:
+    HUB.poke("tasks", "browser", "agents")
+
+
 def _task_notifier() -> None:
     """Tell each idle hosted agent (the chat agent and every worker) which of its own tasks the user finished."""
     from ..agent import StubAdapter
     while True:
-        seen, again = _tasks_changed.n, False
+        seen, again, failed = _tasks_changed.n, False, False
+        _held_back.set()  # before looking: a turn that ends meanwhile counts
         try:
             with _chats_lock:
                 chats = list(_chats.values())
@@ -428,8 +461,10 @@ def _task_notifier() -> None:
                     usertasks.update(t.id, seen=True)
                 agent.send(_TASK_NOTE + "\n" + "\n".join(lines) + "\nContinue.")
         except Exception:
-            again = True  # best effort; the agent can also call wait_for_user_tasks
-        _tasks_changed.wait(seen, settings.TASK_NOTIFY_S if again else tasks_settings().recheck_s)
+            again = failed = True  # best effort; the agent can also call wait_for_user_tasks
+        if not again:
+            _held_back.clear()
+        _tasks_changed.wait(seen, settings.TASK_NOTIFY_S if failed else tasks_settings().recheck_s)
 
 
 # -- what the page is told, and when (push.py) ------------------------------------
@@ -455,6 +490,8 @@ def _tasks_state() -> dict:
     for t in usertasks.open_tasks():  # its windows are gone: nothing left to ask (a window changes hands for a few seconds)
         if t.kind == "close_windows" and time.time() - t.created > settings.HANDOVER_S and not _finished_screens(t):
             usertasks.update(t.id, state="expired", seen=True)
+        elif t.kind not in usertasks.APP_KINDS:
+            when_ended(t.pid, _process_ended)
     notices = [t.model_copy(update={"batch": None}) for t in usertasks.lapsed_notices()]
     return {"tasks": [t.model_dump() for t in usertasks.open_tasks() + notices], "decided": _decided(),
             "untold": [{"id": t.id, "state": t.state, "reason": t.reason} for t in usertasks.untold(settings.UNTOLD_S)]}
@@ -465,7 +502,8 @@ def _runs_state() -> dict:
 
 
 def _chops_state() -> dict:
-    return {"chops": _store().list_chops(), "files": [p.name for p in _files()[:settings.FILES_SHOWN]]}
+    store = _store()
+    return {"chops": [{**c, "run": form_runs.info(store, c)} for c in store.list_chops()], "files": [p.name for p in _files()[:settings.FILES_SHOWN]]}
 
 
 def _browser_state() -> dict:
@@ -473,6 +511,8 @@ def _browser_state() -> dict:
         _watching()
     mode = browser_settings().mode if browser_settings().persistent else "chromium"
     ext = bridge.status() if browser_settings().persistent else None
+    if surface.plain_chrome_open():
+        when_ended(surface._plain_main().pid, _process_ended)
     return {"windows": _browser_windows(), "mode": mode, "picture_sites": pictures.always(),
             "extension": {"connected": ext is not None, "version": (ext or {}).get("version"),
                           "accepted": bridge.ACCEPTED.exists(), "folder": str(bridge.EXTENSION_DIR)},
@@ -535,6 +575,21 @@ def _chat_news() -> list[dict]:
     return out
 
 
+_stale: set[str] = set()  # windows whose page got too busy to draw
+
+
+def _gone_quiet() -> list[str]:
+    """A window that no longer draws, or draws again, changes how it is shown."""
+    now = time.time()
+    stale = {k for k, (at, _) in _drawn.items() if now - at >= settings.BROWSER_STALE_S}
+    if len(stale) < len(_drawn):
+        HUB.look_in(settings.BROWSER_STALE_S)
+    changed = stale != _stale
+    _stale.clear()
+    _stale.update(stale)
+    return ["browser"] if changed else []
+
+
 _drawn: dict[str, tuple[float, int]] = {}  # browser window -> (when its last frame came, what it showed)
 
 
@@ -553,11 +608,16 @@ def _frame_news() -> list[dict]:
         _drawn[key] = (at, crc)
         if not seen or seen[1] != crc:
             out.append({"key": key, "v": crc})
+        if key in _stale:
+            _gone_quiet()
+            HUB.poke("browser")
+        HUB.look_in(settings.BROWSER_STALE_S)
     return out
 
 
 _TOPIC = (("tasks/", ("tasks",)), ("agents/", ("agents",)), ("run_screens/", ("runs",)), ("screens/", ("screens",)),
-          ("chats/", ("chats", "chat")), ("terminal_feed", ("terminal",)))
+          ("chats/", ("chats", "chat")), ("terminal_feed", ("terminal",)),
+          ("changed_db", ("runs", "chops")), ("changed_desktops", ("screens",)))
 
 
 def _file_changed(name: str | None) -> None:
@@ -572,7 +632,7 @@ def _file_changed(name: str | None) -> None:
     if name.startswith("browser_"):
         if name.endswith(".jpg"):
             return HUB.poke("frame") if name[len("browser_"):-len(".jpg")] in _drawn else HUB.poke("frame", "browser")
-        return HUB.poke("browser") if name.endswith(".json") else None
+        return HUB.poke("browser", "tasks") if name.endswith(".json") else None
     HUB.poke(*(t for prefix, topics in _TOPIC if name.startswith(prefix) for t in topics))
 
 
@@ -583,39 +643,10 @@ def _data_changed(name: str | None) -> None:
         HUB.poke("chops")
 
 
-_db: dict[str, object] = {}
-
-
-def _db_changed() -> bool:
-    """SQLite's own counter of other connections' commits: no table is read."""
-    if "con" not in _db:
-        if not CHOPPER_DB.exists():
-            return False
-        _db["con"] = sqlite3.connect(f"file:{CHOPPER_DB.as_posix()}?mode=ro", uri=True)
-    version = _db["con"].execute("PRAGMA data_version").fetchone()[0]
-    changed, _db["version"] = version != _db.get("version"), version
-    return changed
-
-
-def _look(n: int) -> list[str]:
-    topics = ["teach", "chats", "chat", "screens"]
-    if any(list(_visible.values())):
-        _watching()
-    if _db_changed():
-        topics += ["runs", "chops"]
-    now = time.time()
-    stale = {k for k, (at, _) in _drawn.items() if now - at >= settings.BROWSER_STALE_S}
-    if stale != _db.get("stale", set()):  # a window's page got too busy to draw, or draws again
-        _db["stale"] = stale
-        topics.append("browser")
-    if n % settings.PUSH_SLOW_EVERY == 0:  # processes can die without a word
-        topics += ["tasks", "browser", "agents"]
-    return topics
-
-
 HUB = Hub({"tasks": _tasks_state, "browser": _browser_state, "screens": _screens_state, "chats": _chats_state,
            "runs": _runs_state, "agents": _agents_state, "teach": teach.status, "chops": _chops_state,
-           "terminal": lambda: {"events": eventlog.tail(120)}}, {"chat": _chat_news, "frame": _frame_news}, _look)
+           "terminal": lambda: {"events": eventlog.tail(120)}}, {"chat": _chat_news, "frame": _frame_news}, _gone_quiet)
+NEWS.call, teach.CHANGED.call = _agent_news, lambda: HUB.poke("teach")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -658,7 +689,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self._post()
         finally:  # show the user's own change at once
-            HUB.poke("tasks", "browser", "chats", "chat", "teach", "chops", "agents")
+            HUB.poke("tasks", "browser", "chats", "chat", "teach", "chops", "agents", "screens")
 
     def _post(self) -> None:
         # The chat drives the desktop: refuse cross-site posts (a page cannot add X-Chopper without a CORS preflight,
@@ -758,8 +789,7 @@ class Handler(BaseHTTPRequestHandler):
             page = str(body.get("page", ""))
             if page in _visible:
                 _visible[page] = body.get("visible") is True
-                if _visible[page]:
-                    _watching()
+                _watching()
             return self._json({"ok": True})
         if path == "/api/first-run":  # Try again after a failed download
             first_run.start()
@@ -784,6 +814,15 @@ class Handler(BaseHTTPRequestHandler):
                 _store().set_directions(str(body.get("slug", "")), text)
             except ValueError as exc:
                 return self._json({"error": str(exc)}, 404)
+            return self._json({"ok": True})
+        if path == "/api/chops/run":  # the user's own click; what a Chop sends still asks
+            try:
+                if body.get("stop"):
+                    form_runs.stop(str(body.get("slug", "")))
+                else:
+                    form_runs.start(_store(), body, lambda: HUB.poke("chops"))
+            except ValueError as exc:  # pydantic's too
+                return self._json({"error": "slug and rows are needed" if hasattr(exc, "errors") else str(exc)}, 400)
             return self._json({"ok": True})
         if path == "/api/files/open":  # the user's own click: opens on their screen
             name = str(body.get("name", ""))
@@ -925,6 +964,13 @@ class Handler(BaseHTTPRequestHandler):
                                           "inputs": {k: i.model_dump() for k, i in p.inputs.items()},
                                           "sources": [s.name for s in p.sources], "has_flow": bool(p.flow)}
                                          for p in packs.values()]})
+        if url.path == "/api/tasks/look":  # the part of the page a question is about
+            task_id = (query.get("id") or [""])[0]
+            look = next((t.look for t in usertasks.open_tasks() if t.id == task_id), None)
+            try:
+                return self._send(200, (usertasks.TASK_DIR / Path(look["file"]).name).read_bytes(), "image/jpeg")
+            except (OSError, TypeError):
+                return self._json({"error": "no picture"}, 404)
         if url.path == "/browser.jpg":
             key = (query.get("w") or [""])[0]
             try:
@@ -978,6 +1024,7 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             HUB.unsubscribe(q)
             _visible.pop(page, None)
+            _watching()
 
     def _stream(self, feed: Feed) -> None:
         self.send_response(200)
@@ -988,7 +1035,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(f"--{_BOUNDARY}\r\n".encode("ascii"))
             while feed is not None:
                 self._follow(feed)
-                time.sleep(settings.LET_GO_S + settings.PUSH_LOOK_S * 2)  # a capture that ended is replaced soon: go on with that one
+                time.sleep(settings.LET_GO_S + 2)  # a capture that ended is replaced soon: go on with that one
                 with _feeds_lock:
                     after = _feeds.get(feed.desktop)
                 feed = after if after is not feed else None
@@ -998,15 +1045,15 @@ class Handler(BaseHTTPRequestHandler):
     def _follow(self, feed: Feed) -> None:
         with feed.cond:
             feed.clients += 1
-        last = 0
+        last, again = 0, False
         try:
             while feed.alive:
                 with feed.cond:  # a still picture is sent again now and then: that is how a closed page is noticed
-                    feed.cond.wait_for(lambda: feed.pictures != last or not feed.alive, timeout=5)
+                    feed.cond.wait_for(lambda: feed.pictures != last or not feed.alive, timeout=settings.AGAIN_S if again else 5)
+                    again = feed.pictures != last  # a browser shows a picture only once the next one comes: without news soon, the same again
                     jpeg, last = feed.jpeg, feed.pictures
                 if not jpeg:
                     continue
-                # the boundary goes right after the picture: a browser shows a picture only when it sees the next one start
                 self.wfile.write(f"Content-Type: image/jpeg\r\nContent-Length: {len(jpeg)}\r\n\r\n".encode("ascii")
                                  + jpeg + f"\r\n--{_BOUNDARY}\r\n".encode("ascii"))
                 self.wfile.flush()
@@ -1040,6 +1087,7 @@ def main() -> None:
     threading.Thread(target=_reaper, daemon=True).start()
     threading.Thread(target=_adopter, daemon=True, name="chopper-screen-adopter").start()
     threading.Thread(target=_task_notifier, daemon=True, name="chopper-task-notifier").start()
+    POOL.parent = _chat_of
     threading.Thread(target=POOL.run, daemon=True, name="chopper-worker-pool").start()
     httpd = _Server((settings.HOST, settings.PORT), Handler)
     threading.Thread(target=HUB.run, daemon=True, name="chopper-push").start()

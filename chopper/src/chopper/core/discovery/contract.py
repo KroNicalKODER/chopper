@@ -27,6 +27,7 @@ class TreeSource(Protocol):
     each Node with its parent ref set. The engine may stop consuming early."""
 
     key: str
+    whole: bool  # the tree is in memory anyway: always read all of it, so twins can be counted
 
     def iter_nodes(self) -> Iterator[Node]: ...
 

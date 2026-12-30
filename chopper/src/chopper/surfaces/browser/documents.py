@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from ...core.errors import ChopperError, Code
-from ...core.paths import DATA_DIR
+from ...core.paths import DATA_DIR, DOWNLOADS_DIR
 from ...core.privacy import browser_args
 from ...core.redaction import get_redactor
 from ...core.result import err, ok
@@ -55,11 +55,14 @@ def _text(path: Path) -> str:
     if suffix == ".docx":
         import docx
         return "\n".join(p.text for p in docx.Document(str(path)).paragraphs)
+    if suffix in (".xlsx", ".xlsm"):
+        from . import sheets
+        return sheets.as_text(path)
     data = path.read_bytes()
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         return data.decode("utf-16", errors="replace")
     if b"\0" in data:
-        raise ChopperError(Code.POLICY, "Chopper cannot read this kind of file as text; ask the user for it as PDF, Word, CSV or text",
+        raise ChopperError(Code.POLICY, "Chopper cannot read this kind of file as text; ask the user for it as PDF, Word, Excel (.xlsx), CSV or text",
                            file=path.name)
     try:
         return data.decode("utf-8-sig")
@@ -224,7 +227,7 @@ def save_text(name: str, text: str, append: bool = False) -> dict[str, Any]:
 
 
 def read_document(file: str, offset: int = 0, max_chars: int | None = None) -> tuple[dict[str, Any], bytes | None]:
-    """A file the user gave or the agent made (upload folders only), as redacted text, paged like browser_read_text.
+    """A file the user gave or the agent made (upload folders and downloads only), as redacted text, paged like browser_read_text.
     A picture comes as it is, and only one the user handed over: the card they did it on says the AI sees it."""
     from .surface import redacted_page
     limit = profile_settings().read_max_chars
@@ -232,7 +235,7 @@ def read_document(file: str, offset: int = 0, max_chars: int | None = None) -> t
     if offset < 0 or cap < 1:
         return err(Code.POLICY, "offset must be >= 0 and max_chars >= 1"), None
     try:
-        path = upload_path(file)
+        path = upload_path(file, reading=(DOWNLOADS_DIR,))
         if image := _image(path):
             if not path.is_relative_to(uploads_dir().resolve()):
                 return err(Code.POLICY, "pictures only from files the user gave you (ask_user_for_file)"), None
@@ -245,15 +248,16 @@ def read_document(file: str, offset: int = 0, max_chars: int | None = None) -> t
     return ok({"file": path.name, **page}, resolved_by="document_text"), None
 
 
-def upload_path(file: str) -> Path:
-    """A file the agent may upload: inside an upload folder, existing. Placeholders resolve first."""
+def upload_path(file: str, reading: tuple[Path, ...] = ()) -> Path:
+    """A file the agent may upload: inside an upload folder, existing. Placeholders resolve first. reading: folders to read from only."""
+    dirs = [*upload_dirs(), *reading]
     path = Path(get_redactor().resolve(file))
     if not path.is_absolute():  # a bare name: the documents folder first, then the user's uploads
-        path = next((d / path for d in (resumes_dir(), uploads_dir(), files_dir()) if (d / path).exists()), resumes_dir() / path)
+        path = next((d / path for d in (resumes_dir(), uploads_dir(), files_dir(), *reading) if (d / path).exists()), resumes_dir() / path)
     path = path.resolve()
-    if not any(path.is_relative_to(d.resolve()) for d in upload_dirs()):
+    if not any(path.is_relative_to(d.resolve()) for d in dirs):
         raise ChopperError(Code.POLICY, "this tool takes only files in Chopper's upload folders; read any other text file with run_command",
-                           allowed=[str(d) for d in upload_dirs()])
+                           allowed=[str(d) for d in dirs])
     if not path.is_file():
         raise ChopperError(Code.NOT_FOUND, "no such file to upload", file=path.name)
     return path

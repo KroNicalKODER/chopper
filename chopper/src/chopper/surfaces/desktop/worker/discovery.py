@@ -99,6 +99,8 @@ def _virtual_items(elem, container_ref: str, depth: int, seen: set[tuple[str, in
 
 
 class UIASource:
+    whole = False
+
     def __init__(self, window) -> None:
         self.window = window
         self.key = f"desktop:{int(window.handle)}"

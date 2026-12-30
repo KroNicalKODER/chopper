@@ -56,7 +56,7 @@ async def main():
     await call("wait_for_file", pattern=str(RUN / "nowhere" / "a.csv"), timeout=0.2)
     check("5 a name with brackets is found, patterns still work, no folder is made", named["ok"] and globbed["ok"] and not (RUN / "nowhere").exists())
     hide = get_redactor().redact
-    plain = ["経費_2026-12.csv", "D:\\work\\経費\\経費_2026-12.csv", "photo_2026-12-28.heic", "Invoice INV-2026-10-0042",
+    plain = ["経費_2026-12.csv", "D:\\work\\経費\\経費_2026-12.csv", "photo_2026-12-28.heic", "Invoice INV-2026-10-0042", "https://shop.example/s?k=Logitech+MX+Master+9X+mouse", "https://shop.example/find?q=MX%20Master%209X%3Arelevance&text=MX%20Master%209X",
              "City,2025,2026\nCologne,1273000,1689000\nBerlin,2210450,1984300", "Excel Workbook (*.xlsx)"]
     check("6 ordinary names stay readable", [t for t in plain if hide(t) != t] == [], [hide(t) for t in plain])
     # made up here; shaped like real ones

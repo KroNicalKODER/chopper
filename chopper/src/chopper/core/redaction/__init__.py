@@ -106,4 +106,10 @@ if __name__ == "__main__":
         pass
     else:
         raise AssertionError("unknown placeholder should raise")
+    plain = 'Residence and passport: India. Authorized: yes\nEdit "Passport country" value="India"'
+    assert r.redact(plain) == plain, r.redact(plain)
+    for number in ("passport: Z1234567", 'Edit "Passport number" value="Z1234567"'):
+        assert "Z1234567" not in r.redact(number), r.redact(number)
+    lines = "Invoice no.: NC-2027-1154\nCoffee beans 8 18.69 149.52\nDesk 160 cm 7 77.79 1,544.53\nStuhl 3 1.061,30 3.183,90"
+    assert r.redact(lines) == lines, r.redact(lines)
     print("redaction self-check: PASS")

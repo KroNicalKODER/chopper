@@ -53,7 +53,10 @@ _RULES: tuple[tuple[str, str, str, re.Pattern[str]], ...] = (
         RISK_HIGH,
         "changes system configuration",
         re.compile(
-            r"\b(reg|regedit|sc|netsh|bcdedit|schtasks|(?<!\.)shutdown|diskpart|setx|set-executionpolicy"
+            # the words alone are also ordinary text ("VAT Reg No"): they count with what they do, also as a list ['reg', 'add']
+            r"\breg(\.exe)?[\"']?[,\s]+[\"']?(add|delete|import|load|unload|restore|copy|save)\b|\bwinreg\.(set|create|delete)"
+            r"|\bsc(\.exe)?[\"']?[,\s]+[\"']?(\\\\\S+\s+)?(create|delete|config|start|stop|pause|continue|failure|sdset|control)\b"
+            r"|\b(regedit|netsh|bcdedit|schtasks|(?<!\.)shutdown|diskpart|setx|set-executionpolicy"
             r"|(new|set|stop|remove|restart|suspend)-service"
             r"|systemctl|launchctl|crontab|sysctl|csrutil|spctl|nvram|pmset|networksetup|scutil|iptables|nft|ufw"
             r"|useradd|usermod|userdel|visudo|update-rc\.d|reboot|poweroff|dscl|(?<!/)passwd|chown)\b"
@@ -161,6 +164,7 @@ _READ_ONLY = (("winget", "list"), ("winget", "search"), ("winget", "show"), ("wi
               *(("brew", do) for do in ("list", "info", "search", "--version")), *(("apt", do) for do in ("list", "show", "search")),
               ("dpkg", "-l"), ("systemctl", "status"), ("launchctl", "list"), ("crontab", "-l"),
               *((*pip, do) for pip in (("pip",), ("python", "-m", "pip")) for do in ("list", "show", "freeze", "--version")))
+_PY_DEL = re.compile(r"(?m)^\s*del (?=[A-Za-z_(])")  # Python's own "del row" on a line of its own drops a variable, not a file
 # A folder's name says nothing about what a command does ("dir D:\\reg\\x").
 _FOLDER = re.compile(r"(?<=\\)[^\\/\s\"']+(?=\\)|(?<=/)[^\\/\s\"']+(?=/)")
 
@@ -171,7 +175,8 @@ def classify(argv: list[str]) -> dict[str, Any]:
         head[0] = re.sub(r"\.exe$", "", head[0].replace("/", "\\").rsplit("\\", 1)[-1])
     if any(tuple(head[:len(p)]) == p for p in _READ_ONLY):
         return {"risk": RISK_LOW, "requires_approval": False, "findings": []}
-    joined = " ".join(argv)
+    python = bool(head) and re.fullmatch(r"py|pythonw?[\d.]*", head[0]) and "-c" in argv
+    joined = " ".join(_PY_DEL.sub("", a) if python else a for a in argv)
     unfoldered = _FOLDER.sub("_", joined)
     executable = argv[0].replace("/", "\\").rsplit("\\", 1)[-1] if argv else ""
     findings = []
@@ -228,6 +233,12 @@ if __name__ == "__main__":
                  ["cmd", "/c", r"C:\Windows\System32\reg.exe add HKCU\X"], ["cmd", "/c", r"del D:\a\b.txt"], ["pip", "install", "x"],
                  ["schtasks", "/create"], ["cmd", "/c", r"C:\Windows\System32\shutdown /s"]):
         assert classify(asks)["requires_approval"] is True, asks
+    for calm in (["python", "-I", "-c", "import re\nre.search('VAT Reg No', t)\nsc = 3"], ["python", "-c", "rows = [1]\ndel rows[0]\nfor r in x:\n    del r"], ["sc", "query", "x"]):
+        assert classify(calm)["requires_approval"] is False, calm
+    for asks in (["python", "-c", "import subprocess as s;s.run(['reg','add',k])"], ["python", "-c", "import os\nos.system('reg.exe delete HKCU')"], ["sc", "stop", "x"],
+                 ["cmd", "/c", r"sc \\pc delete x"], ["python", "-c", "import os\nos.system('del x')"], ["python", "-c", "import winreg\nwinreg.SetValueEx(k)"],
+                 ["powershell", "-Command", "del x"], ["cmd", "/c", "x &\ndel y"]):
+        assert classify(asks)["risk"] == "high", asks
     assert classify(["reg", "query", r"HKLM\SOFTWARE\X", "/ve"])["requires_approval"] is False
     assert classify(["reg", "add", r"HKCU\X"])["risk"] == classify(["cmd", "/c", "reg query X & reg delete Y"])["risk"] == "high"
     assert classify(["cmd", "/c", "winget", "list", "&", "winget", "install", "x"])["requires_approval"] is True

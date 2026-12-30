@@ -17,6 +17,8 @@ from chopper.core.result import err, ok
 
 # Observed false positives (raw values from Chopper tool output, 2026-10-19/20 runs).
 FP_TEXT = [
+    "Coffee beans, 1 kg 8 18.69 149.52\nDesk 160 cm 7 77.79 1,544.53\nStuhl 3 1.061,30 3.183,90",  # invoice lines, 2026-12-29
+    "INVOICE NO: NC-2027-1154",
     r"SHA256 hash of D:\Projects\Chopper 2.0\artifacts\downloads\rfc2324-teapot.txt:",
     "rfc2324-teapot.txt - Notepad",
     "rfc2324-teapot.txt. Unmodified.",
@@ -45,6 +47,7 @@ AWS, PASSWORD = "AKIA" + made_up(16, "aws").upper(), made_up(6, "password")
 
 # Fake PII/secrets that must still be masked (substring that must disappear).
 TP = [
+    ("Call 202.456.1111, 01 42 68 53 00 or +49 30 901820", ["456.1111", "68 53", "901820"]),
     ("Contact Priya Raman at priya.raman@example.com", ["priya.raman@example.com", "Priya Raman"]),
     ("Call me on +1 (415) 555-0132 tomorrow", ["555-0132"]),
     ("card 4111 1111 1111 1111 exp 12/29", ["4111 1111 1111 1111"]),

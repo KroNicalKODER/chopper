@@ -2,74 +2,55 @@
 start workers; each worker is its own agent process with its own Chopper MCP server, so its windows, sessions and
 tasks never mix with another's. The Chopper app (viewer/workers.py) runs at most AgentSettings.max_workers at once.
 
-Requests and statuses are files under logs/agents/, shared by the MCP servers (requests, reads) and the Chopper app.
+Requests, states and findings go through core/agent_ipc.py, shared by the MCP servers and the Chopper app.
 """
 from __future__ import annotations
 
 import os
 import time
 import uuid
-from pathlib import Path
-from typing import Literal
 
-from pydantic import BaseModel, Field
-
-from .paths import LOGS_DIR
+from .agent_ipc import Finding, Worker, ipc
 from .settings import agent_settings
-from .usertasks import read_file
 
-AGENT_DIR = LOGS_DIR / "agents"
-State = Literal["queued", "running", "waiting_user", "done", "stopped", "failed"]
 FINAL = {"done", "stopped", "failed"}
+ID_ENV = "CHOPPER_AGENT_WORKER_ID"
 ROLE_ENV = "CHOPPER_AGENT_ROLE"  # "worker" in a worker's processes: it may not start workers itself
 
 
-class Worker(BaseModel):
-    id: str
-    title: str
-    task: str
-    requested_by: int  # pid of the MCP server that asked
-    ai: str = ""  # the AI that asked; the worker is the same one
-    state: State = "queued"
-    step: str = ""  # what it is doing now (last tool or line)
-    result: str = ""  # its final summary
-    usage: dict = Field(default_factory=dict)  # spent, budget, percent, paused (agent/usage.py)
-    stop_requested: bool = False
-    created: float = Field(default_factory=time.time)
-    updated: float = Field(default_factory=time.time)
-
-
-def _path(worker_id: str) -> Path:
-    return AGENT_DIR / f"{worker_id}.json"
-
-
 def save(w: Worker) -> Worker:
-    AGENT_DIR.mkdir(parents=True, exist_ok=True)
     w = w.model_copy(update={"updated": time.time()})
-    tmp = _path(w.id).with_suffix(f".{uuid.uuid4().hex[:6]}.tmp")
-    tmp.write_text(w.model_dump_json(), encoding="utf-8")
-    for attempt in range(40):  # Windows refuses the replace while another process reads the file
-        try:
-            os.replace(tmp, _path(w.id))
-            return w
-        except PermissionError:
-            if attempt == 39:
-                raise
-            time.sleep(0.05)
+    ipc().save(w)
     return w
 
 
 def get(worker_id: str) -> Worker | None:
-    return read_file(_path(worker_id), Worker)
+    return ipc().get(worker_id)
 
 
 def all_workers() -> list[Worker]:
-    return sorted(filter(None, (read_file(p, Worker) for p in AGENT_DIR.glob("*.json"))), key=lambda w: w.created)
+    return ipc().all()
 
 
 def request(title: str, task: str) -> Worker:
     return save(Worker(id=f"w{uuid.uuid4().hex[:6]}", title=title.strip()[:80], task=task.strip(),
                        requested_by=os.getpid(), ai=agent_settings().id))
+
+
+def add_finding(worker_id: str, text: str) -> None:
+    ipc().add_finding(worker_id, Finding(text=text))
+
+
+def findings(worker_id: str) -> list[Finding]:
+    return ipc().findings(worker_id)
+
+
+def clear_old() -> None:
+    """Findings can hold names: those of workers that ended long ago are deleted."""
+    before = time.time() - agent_settings().worker_keep_days * 86400
+    for w in all_workers():
+        if w.state in FINAL and w.updated < before:
+            ipc().remove(w.id)
 
 
 def is_worker() -> bool:

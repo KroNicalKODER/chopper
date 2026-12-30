@@ -31,7 +31,7 @@ LAYER_PRIORITY = {
     "presidio": 5,
 }
 
-_PH_RE = re.compile(r"\{\{([A-Z_]+_\d+)\}\}|<([A-Z_]+_\d+)>")
+_PH_RE = re.compile(r"\{\{([A-Z_]+_\d+(?:\.(?:first|last))?)\}\}|<([A-Z_]+_\d+)>")  # .first/.last: parts of a person's name
 
 
 class PlaceholderMap:
@@ -53,10 +53,19 @@ class PlaceholderMap:
         return self.by_value[value]
 
     def resolve(self, text: str) -> str:
-        return _PH_RE.sub(lambda m: self.by_ph.get(m.group(1) or m.group(2), m.group(0)), text)
+        return _PH_RE.sub(lambda m: self._value(m.group(1) or m.group(2)) or m.group(0), text)
+
+    def _value(self, ph: str) -> str | None:
+        """shortcut: the first word is the first name, the rest the last name; a name written the other way round needs asking."""
+        ph, _, part = ph.partition(".")
+        value = self.by_ph.get(ph)
+        if not part or value is None:
+            return value
+        first, _, last = " ".join(value.split()).partition(" ")
+        return (first if part == "first" else last) if last and ph.startswith("PERSON_") else None
 
     def unknown_placeholders(self, text: str) -> list[str]:
-        return [g for m in _PH_RE.finditer(text) if (g := (m.group(1) or m.group(2))) not in self.by_ph]
+        return [g for m in _PH_RE.finditer(text) if self._value(g := (m.group(1) or m.group(2))) is None]
 
 
 def _overlaps(s: int, e: int, spans: list[tuple[int, int]]) -> bool:
@@ -104,7 +113,8 @@ def apply_spans(text: str, spans: list[Span], pmap: PlaceholderMap) -> str:
 # --------------------------------------------------------------------------
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 _KEY_SUBSTR = ("pass", "pwd", "secret", "token", "apikey", "accesskey", "privatekey", "credential", "auth")
-_KEY_FALSE_SEGS = {"author", "authors", "passthrough", "bypass", "compass", "passage", "passenger", "tokenizer", "tokenizers"}
+_KEY_FALSE_SEGS = {"author", "authors", "passthrough", "bypass", "compass", "passage", "passenger", "tokenizer", "tokenizers",
+                   "passed", "passing", "passion", "secretary", "authorized", "authorised", "authority", "authorities"}
 _KEY_DENY_LAST = {"url", "uri", "endpoint", "host", "path", "file", "dir", "type", "mode", "enabled", "ttl", "expiry",
                   "expires", "timeout", "length", "limit", "name", "count", "min", "max", "helper", "provider", "method",
                   "scheme", "policy", "header", "error", "exception", "warning"}
@@ -137,6 +147,8 @@ _TYPE_NAMES = {"str", "int", "bool", "bytes", "float", "string", "number", "bool
 
 
 def is_reference(val: str, quoted: bool, kind: str, key: str = "") -> bool:
+    if "passport" in key.lower() and not re.search(r"\d", val):  # a country or yes/no; a passport number stays hidden
+        return True
     if not val.strip() or _PH_FULL.match(val) or any(c in val for c in _PH_CONTAINS):
         return True
     if not quoted and _CODE_EXPR.match(val):
@@ -195,7 +207,7 @@ _UIA_VAL = re.compile(r"""\bvalue\s*=\s*"(?P<v1>[^"]*)"|"value"\s*:\s*"(?P<v2>[^
 _UIA_LABEL = re.compile(r"""\bname\s*=\s*"(?P<l1>[^"]*)"|"name"\s*:\s*"(?P<l2>[^"]*)"|^\s*[A-Za-z]+\s+"(?P<l3>[^"]*)\"""", re.I)
 _UIA_ISPW = re.compile(r"""(?i)["']?\bis_?password["']?\s*[=:]\s*["']?true""")
 _UIA_LABEL_MAP = [
-    (re.compile(r"(?i)pass(word|code)?|\bpin\b|\botp\b|\bcvv\b|\bcvc\b"), "PASSWORD"),
+    (re.compile(r"(?i)pass(?!eng|ion|ed\b|ing\b|age)|\bpin\b|\botp\b|\bcvv\b|\bcvc\b"), "PASSWORD"),
     (re.compile(r"(?i)\b(user ?name|login|logon|account)\b"), "USERNAME"),
     (re.compile(r"(?i)\b(full|first|last|sur)\s*name\b|cardholder"), "PERSON"),
     (re.compile(r"(?i)e-?mail"), "EMAIL_ADDRESS"),
@@ -216,7 +228,7 @@ def _uia_spans(text: str) -> list[Span]:
             lm = _UIA_LABEL.search(line)
             label = next((x for x in (lm.groups() if lm else ()) if x is not None), "")
             etype = "PASSWORD" if _UIA_ISPW.search(line) else next((t for rx, t in _UIA_LABEL_MAP if rx.search(label)), None)
-            if etype and val.strip():
+            if etype and val.strip() and not ("passport" in label.lower() and not re.search(r"\d", val)):
                 out.append(Span(vs, vs + len(val), etype, "context"))
         off += len(line)
     return out
@@ -331,8 +343,12 @@ _PODNAME_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)+-[a-z0-9]{5,10}")
 _FILENAME_RE = re.compile(r"\w[\w.\-]+\.(?:whl|zip|tar|gz|tgz|7z|exe|msi|msix|dll|js|ts|py|map|png|jpe?g|gif|"
                           r"webp|pdf|woff2?|txt|json|jsonl|log|csv|md|xml|html?|ya?ml|toml|ini|docx?|xlsx?|pptx?|"
                           r"mp[34]|wav|heic|svg|bmp|tiff?|webm|mov|eml|ics|rtf|od[tsp])")
-# "INV-2026-10-0042": the usual marks of invoices, orders and the like, so a phone or social security number is never meant
-_DOCNUMBER_RE = re.compile(r"(?<![\w-])(?:INV|INVOICE|BILL|REC|PO|SO|ORD|ORDER|QUO|EST|REF|SKU|RE|RG)(?:-\d{1,6})+(?![\w-])")
+# "INV-2026-10-0042", "NC-2027-1154": the usual marks of invoices, orders and the like, or a few letters, a year and a counter;
+# a phone or social security number is never meant
+_DOCNUMBER_RE = re.compile(r"(?<![\w-])(?:INV|INVOICE|BILL|REC|PO|SO|ORD|ORDER|QUO|EST|REF|SKU|RE|RG|[A-Z]{1,5}(?=-(?:19|20)\d\d-))(?:-\d{1,6})+(?![\w-])")
+# "8 18.69 149.52", "3 1.061,30 3.183,90": quantity, price and amount of an invoice line
+_AMOUNTS_RE = re.compile(r"(?:[1-9]\d{0,3} )?(?:\d{1,3}(?:,\d{3})+|\d{1,6})\.\d\d(?: (?:\d{1,3}(?:,\d{3})+|\d{1,6})\.\d\d)*"
+                         r"|(?:[1-9]\d{0,3} )?(?:\d{1,3}(?:\.\d{3})+|\d{1,6}),\d\d(?: (?:\d{1,3}(?:\.\d{3})+|\d{1,6}),\d\d)*")
 _AMOUNT_HEADER_RE = re.compile(r"(?i)^(19|20)\d{2}$|amount|total|revenue|sales|turnover|price|cost|sum|tax|profit|budget|betrag|umsatz|preis|summe"
                                r"|金額|売上|合計")
 
@@ -362,8 +378,22 @@ def _classes(tok: str) -> int:
                 any(not c.isalnum() for c in tok)])
 
 
+_LINK_ID_RE = re.compile(r"(?i)[?&](?:pid|lid|sku|asin|item_?id|product_?id|variant)=$")  # which product a shop's link opens
+_SEARCH_RE = re.compile(r"(?i)[?&](?:q|k|s|query|search|searchtext|search_query|keywords?|term|text)=$")  # words somebody searched for in a link
+
+
+def _plain_words(tok: str) -> bool:
+    """"Logitech+MX+Master+9X": short words and model numbers joined as links join them; a key comes in longer pieces."""
+    parts = [x for x in re.split(r"[+&\-]|%[0-9A-Fa-f]{2}", tok) if x]
+    return len(parts) > 1 and all(x.isalpha() and len(x) <= 20 and x[1:].islower() or x.isalnum() and len(x) <= 7 for x in parts)
+
+
 def _benign_kind(tok: str, text: str, start: int, public_blocks) -> str | None:
     before = text[max(0, start - 40):start]
+    if _LINK_ID_RE.search(before):
+        return "product_id"
+    if _SEARCH_RE.search(before) and _plain_words(tok):
+        return "search_words"
     if _HEX_RE.fullmatch(tok) and (7 <= len(tok) <= 40 or len(tok) in (64, 128)):
         return "hex_digest"
     if re.match(r"(?i)sha(1|256|384|512)-", tok) or re.search(r"(?i)sha(1|256|384|512):$", before) or re.search(r"(?i)integrity", before):
@@ -441,7 +471,8 @@ def make_rarity_layer(min_len: int, max_cpt: float) -> Callable[[str], list[Span
 APP_ALLOW_LIST = ["Microsoft Edge", "Edge", "Outlook", "Microsoft Teams", "Teams", "Notepad", "PowerShell", "Windows", "Excel", "Excel Workbook",
                   "Microsoft Excel", "Microsoft Word",
                   "Windows PowerShell", "Chrome", "Google Chrome", "Visual Studio Code", "Adobe Acrobat Reader",
-                  "Linux", "GNU/Linux", "Ubuntu", "Debian", "Fedora", "macOS", "Darwin"]
+                  "Linux", "GNU/Linux", "Ubuntu", "Debian", "Fedora", "macOS", "Darwin",
+                  "LinkedIn", "GitHub", "GitLab"]
 _ALL_CAPS_SNAKE = re.compile(r"[A-Z0-9]+(?:_[A-Z0-9]+)+")
 _DEFAULT_HOST = re.compile(r"(DESKTOP|LAPTOP|WIN)-[A-Z0-9]{5,}")
 _NER_BAD_CHARS = re.compile(r"[\d=_\\/@:;|<>{}\[\]#$%*+~]")
@@ -471,6 +502,8 @@ def tuned_filter(text: str, results, base: int = 0, layer: str = "presidio") -> 
             continue
         # an amount in a table ("12730,16890") is not a phone number
         if r.entity_type == "PHONE_NUMBER" and (len(re.sub(r"\D", "", frag)) < 7 or re.fullmatch(r"[\d.]+", frag) and _in_amount_column(text, s)):
+            continue
+        if r.entity_type == "PHONE_NUMBER" and _AMOUNTS_RE.fullmatch(frag) and not re.match(r"[\d.,]", text[e:]):
             continue
         if any(m.start() <= s and e <= m.end() for m in _DOCNUMBER_RE.finditer(text, max(0, s - 40), e + 10)):
             continue

@@ -10,6 +10,7 @@ import ctypes
 import win32process
 
 from ....core.errors import ChopperError, Code
+from ....core.paths import DESKTOPS_CHANGED
 
 GENERIC_ALL = 0x10000000
 UOI_NAME = 2
@@ -111,6 +112,10 @@ def create_desktop(name: str) -> int:
                 f"could not create or open desktop {name!r}",
                 windows_error=create_err,
             )
+    try:
+        DESKTOPS_CHANGED.touch()
+    except OSError:
+        pass  # the app's own look finds it
     return int(hdesk)
 
 

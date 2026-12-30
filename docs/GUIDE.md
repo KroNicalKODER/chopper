@@ -128,6 +128,8 @@ bar at the bottom shows which browser Chopper uses, the AI calls of the latest r
   Each tool it calls shows with a check or a cross. **Stop** ends the agent's current work.
 - **Runs**: the latest runs, one tick per step (green passed, red failed, grey skipped, blue pulsing = running now),
   and **AI** = how many times the agent was involved in that run (0 for a normal replay).
+- **Run a Chop with other values**: in **Chops**, press **Run**. There is a box for each value the Chop asks for (you, or the AI, chose them when it was made);
+  **Add row** runs it for several at once, **Stop** ends it before its next step. This uses no AI. Or ask the agent: "run the price check for these three products".
 - **Versions**: each Chop's history, e.g. `v1 verified · recorder -> v2 verified · repair`.
 - **Terminal**: commands Chopper ran and their output.
 

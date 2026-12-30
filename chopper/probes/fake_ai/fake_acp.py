@@ -57,7 +57,12 @@ async def chopper(tool, args):
 
 def turn(n, text):
     reason = "end_turn"
-    if "use chopper" in text:
+    if "ten prices" in text:  # dies halfway; the one started after it is told to read what was found
+        if "read_findings" not in text:
+            asyncio.run(chopper("save_finding", {"text": "Croma: 23499"}))
+            os._exit(3)
+        say("Found before me: " + asyncio.run(chopper("read_findings", {})))
+    elif "use chopper" in text:
         meta, raw = {"is_mcp_tool_call": True}, {"server": "chopper", "tool": "check_command_policy", "arguments": {}}
         update(sessionUpdate="tool_call", toolCallId="t1", title="chopper: check_command_policy", kind="execute", status="in_progress", rawInput=raw, _meta=meta)
         got = ask({"toolCallId": "t1", "status": "pending"}, {"is_mcp_tool_approval": True})

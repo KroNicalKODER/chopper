@@ -105,6 +105,22 @@ def chrome_exe() -> str:
     return found
 
 
+def _pdfs_download(profile: Path) -> None:
+    """A PDF arrives as a file. In Chrome's viewer its Download button is out of reach: the viewer's parts are not in what a page tells."""
+    path = profile / "Default" / "Preferences"
+    try:
+        prefs = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, ValueError):
+        return  # not ours to repair
+    if prefs.get("plugins", {}).get("always_open_pdf_externally"):
+        return
+    prefs.setdefault("plugins", {})["always_open_pdf_externally"] = True
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".chopper")
+    tmp.write_text(json.dumps(prefs, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def _launch_chrome(profile: Path) -> None:
     """The user's Google Chrome as a normal process on Chopper's own profile, debugging port on 127.0.0.1. Owner thread."""
     import subprocess
@@ -274,6 +290,7 @@ def _endpoint() -> str:
         profile = _profile()
         profile.mkdir(parents=True, exist_ok=True)
         (profile / "DevToolsActivePort").unlink(missing_ok=True)
+        _pdfs_download(profile)
         _launch_chrome(profile)
         for _ in range(80):
             if port := _port_alive():
@@ -294,6 +311,7 @@ def _endpoint() -> str:
     profile = _profile()
     profile.mkdir(parents=True, exist_ok=True)
     (profile / "DevToolsActivePort").unlink(missing_ok=True)
+    _pdfs_download(profile)
     opts = _launch_opts()
     opts["args"] = [*opts["args"], "--remote-debugging-port=0"]  # binds 127.0.0.1 only
     try:
@@ -368,18 +386,24 @@ class _Window:
         self.popups: list[Any] = []  # tabs its page opened and nobody has looked at yet
         self.wanted: list[str] = []  # addresses its page wanted to open in a new tab, caught before Chrome did
         self.downloads: list[str] = []
+        self.sends_asked: dict[tuple[str, str], str] = {}  # (host, path) of a blocked form -> the task asking about it
+        self.marking: Any = None  # Chrome's own mark on what the user is asked about, while the window is up
+        self.saving: set[Any] = set()  # downloads that have started and are not in the folder yet
         self.arrived: set[Any] = set()  # downloads already saved: a new tab's come through two listeners
         self.began: dict[str, tuple[str, str]] = {}  # download id -> its address and name, of every window
         self.landed: dict[Any, str] = {}  # address and name -> a finished file that Chrome put elsewhere
         self.saver = None  # the browser session that names the folder for arriving files
         self.loading: set[Any] = set()  # requests its page still waits for
+        self.sending: set[Any] = set()  # what its page is sending right now, e.g. a form being saved
         self.allow_post_until = 0.0  # an approved action's own form send (one) passes the network backstop until then
+        self.acted = 0.0  # when Chopper last did something in its page
         self.user_control = False  # the user has the window up for a task: everything they send is theirs
         self.finished = False  # an extension tab of a finished job, still open until the user answers
         self.extension = False  # a tab in the user's Chrome, through Chopper's extension
         self.site = ""  # the site it is on, see _site
         self.apart = False  # a second window on its site, opened for a reason (or by a replay): never reused
         self.filled = False  # something was typed or chosen in the page and not sent yet
+        self.typed: tuple[str, str, str] | None = None  # the last text field: its ref, the page's address, its name
         self.adopt_tid: str | None = None  # the Chopper app taking over a window another process let go
 
     @property
@@ -586,6 +610,7 @@ def _quiet() -> bool:
 
 def _acting(w: _Window, page, target=None) -> None:
     """Before every action: new tabs of the frame it happens in are caught, unless the user has the window up."""
+    w.acted = time.monotonic()
     if not _quiet() or w.extension or w.user_control or _up(w, page):
         return
     (target or page).evaluate(f"() => {{ window.__chopperActs = Date.now() + {browser_settings().new_tab_wait_s * 1000:.0f} }}")
@@ -598,8 +623,9 @@ def _watch(w: _Window, page) -> None:
     page.set_default_navigation_timeout(cfg.nav_timeout_ms)
     page.on("download", lambda d: _on_download(w, d))
     page.on("popup", lambda p: _new_tab(w, p))
-    page.on("request", lambda r: w.loading.add(r))
-    page.on("requestfinished", lambda r: w.loading.discard(r))
+    page.on("request", lambda r: (w.loading.add(r), r.method in ("GET", "HEAD") or w.sending.add(r)))
+    page.on("requestfinished", lambda r: (w.loading.discard(r), w.sending.discard(r)))
+    page.on("requestfailed", lambda r: w.sending.discard(r))
     # a page load that breaks off is often a download, whose own event comes later: that one keeps the full wait
     page.on("requestfailed", lambda r: None if r.is_navigation_request() else w.loading.discard(r))
     if guard_settings().enabled and guard_settings().network_backstop:
@@ -640,8 +666,12 @@ def _follow(w: _Window) -> None:
         had = len(w.downloads)
         try:
             page.goto(url, wait_until=browser_settings().wait_until)
-        except Exception:
-            page.wait_for_timeout(200)  # a download's event can come just after
+        except Exception as exc:
+            if "Download is starting" in str(exc):
+                _await_file(w, page)
+            else:
+                page.wait_for_timeout(200)  # a download's event can come just after
+            _files_in(w, page)
             if len(w.downloads) > had:
                 page.close()  # only a file came
                 continue
@@ -711,11 +741,16 @@ def _backstop(w: _Window, page) -> None:
     a page sending a form (a non-GET page load) that no approval covered is blocked and becomes a review task.
     shortcut: JavaScript fetch/XHR sends are not caught here; the element checks in core/guard.py cover the buttons."""
     cdp = w.context.new_cdp_session(page)
+    main = cdp.send("Page.getFrameTree")["frameTree"]["frame"]["id"]
 
     def paused(ev: dict[str, Any]) -> None:
         req, rid = ev["request"], ev["requestId"]
         host = (urlparse(req["url"]).hostname or "").lower()
         trusted = any(host == t or host.endswith("." + t) for t in guard_settings().trusted_sites)
+        sent_to = urlparse(req["url"])
+        if req["method"] != "GET" and f"{sent_to.netloc}{sent_to.path}".rstrip("/") in guard_settings().tracker_sends:
+            cdp.send("Fetch.failRequest", {"requestId": rid, "errorReason": "BlockedByClient"})
+            return
         if req["method"] != "GET" and time.monotonic() < w.allow_post_until:
             w.allow_post_until = 0.0  # one approval lets through its own form send only
             cdp.send("Fetch.continueRequest", {"requestId": rid})
@@ -724,8 +759,14 @@ def _backstop(w: _Window, page) -> None:
             cdp.send("Fetch.continueRequest", {"requestId": rid})
             return
         cdp.send("Fetch.failRequest", {"requestId": rid, "errorReason": "BlockedByClient"})
-        user_task(w, "review", f"the page tried to send a form to {host} without your approval; review it in the "
-                               "browser and send it yourself if you want", {"url": req["url"], "method": req["method"]})
+        if ev.get("frameId") != main and time.monotonic() - w.acted > guard_settings().allow_s:
+            return  # a widget inside the page (a login button of another site) sent it by itself: blocked, nothing to decide
+        same = w.sends_asked.get((host, sent_to.path))
+        if same and (task := usertasks.get(same)) and task.state not in usertasks.FINAL:
+            return  # the page tries again while the user still has the question
+        w.sends_asked[(host, sent_to.path)] = user_task(
+            w, "review", f"the page tried to send a form to {host} without your approval; review it in the "
+                         "browser and send it yourself if you want", {"url": req["url"], "method": req["method"]}).id
 
     cdp.on("Fetch.requestPaused", paused)
     cdp.send("Fetch.enable", {"patterns": [{"resourceType": "Document", "requestStage": "Request"}]})
@@ -752,7 +793,7 @@ def _page(w: _Window):
             raise ChopperError(Code.BROWSER, "the browser cannot start: this computer lacks system libraries it needs. Tell the user to run once: "
                                f"sudo {sys.executable} -m playwright install-deps chromium") from exc
         raise ChopperError(Code.BROWSER, f"browser window '{w.name}' lost its browser; call browser_navigate again",
-                           cause=f"{type(exc).__name__}: {exc}") from exc
+                           cause=f"{type(exc).__name__}: {exc}", opening=True) from exc
     return w.page
 
 
@@ -805,12 +846,16 @@ def _on_download(w: _Window, download) -> None:
     if download in w.arrived:
         return
     w.arrived.add(download)
-    dest = DOWNLOADS_DIR / Path(download.suggested_filename).name
-    DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
-    download.save_as(dest)
-    if not dest.stat().st_size and (path := _landed(w, download)):
-        shutil.move(path, dest)
-    w.downloads.append(str(dest))
+    w.saving.add(download)
+    try:
+        dest = DOWNLOADS_DIR / Path(download.suggested_filename).name
+        DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
+        download.save_as(dest)
+        if not dest.stat().st_size and (path := _landed(w, download)):
+            shutil.move(path, dest)
+        w.downloads.append(str(dest))
+    finally:
+        w.saving.discard(download)
     try:
         download.delete()
     except Exception:
@@ -827,10 +872,15 @@ def _snap(w: _Window, timeout: float | None = None) -> None:
 
 
 def watched() -> bool:
-    """Someone has the Chopper app's page in front of them (the app touches this file)."""
+    """Someone has the Chopper app's page in front of them: the app's pid is in the file, or it was asked for a moment ago."""
+    import psutil
+
     try:
-        return time.time() - WATCHED_FILE.stat().st_mtime < browser_settings().live_watch_s
-    except OSError:
+        if time.time() - WATCHED_FILE.stat().st_mtime < browser_settings().live_watch_s:
+            return True
+        pid = WATCHED_FILE.read_text()
+        return bool(pid) and psutil.pid_exists(int(pid))
+    except (OSError, ValueError):
         return False
 
 
@@ -871,21 +921,31 @@ def _source(w: _Window, page) -> SnapshotSource:
     return SnapshotSource(page.aria_snapshot(mode="ai", boxes=True), page.title(), vp.get("height"), key=w.graph_key)
 
 
-def _loaded(w: _Window, page) -> None:
-    """Until the page has loaded, at most nav_timeout_ms. Its live picture goes on: one slow image kept it still for 10 s."""
+def _loaded(w: _Window, page) -> bool:
+    """Until the page has loaded, at most nav_timeout_ms; False when its content is there but some image or ad never came
+    (slow_parts_ms). Its live picture goes on: one slow image kept it still for 10 s."""
     from playwright.sync_api import TimeoutError as Slow
 
     cfg = browser_settings()
     if cfg.wait_until == "commit":
-        return
-    end = time.monotonic() + cfg.nav_timeout_ms / 1000
+        return True
+    end, there = time.monotonic() + cfg.nav_timeout_ms / 1000, False
     while True:
         left = (end - time.monotonic()) * 1000
         try:
-            return page.wait_for_load_state(cfg.wait_until, timeout=max(1, min(left, cfg.load_look_ms)))
+            page.wait_for_load_state(cfg.wait_until, timeout=max(1, min(left, cfg.load_look_ms)))
+            return True
         except Slow:
+            if there and left <= cfg.load_look_ms:
+                return False
             if left <= cfg.load_look_ms:
                 raise
+        if not there:
+            try:
+                page.wait_for_load_state("domcontentloaded", timeout=1)
+                there, end = True, min(end, time.monotonic() + cfg.slow_parts_ms / 1000)
+            except Slow:
+                pass
         if w.page is page and cfg.live_fps > 0 and watched():
             try:
                 _snap(w, timeout=cfg.load_look_ms)
@@ -893,11 +953,11 @@ def _loaded(w: _Window, page) -> None:
                 pass  # best effort, as in _live
 
 
-def _settle(w: _Window, page) -> None:
-    """Until the page stands still and loads nothing, at most settle_ms."""
+def _settle(w: _Window, page, waited: bool = False) -> None:
+    """Until the page stands still and loads nothing, at most settle_ms. waited: the page had its time to load."""
     cfg = browser_settings()
     try:
-        _loaded(w, page)
+        waited or _loaded(w, page)
     except Exception:
         pass  # a click that does not navigate leaves the state as-is
     end = time.monotonic() + cfg.settle_ms / 1000
@@ -928,7 +988,7 @@ _QUIET_JS = """() => {
 }"""
 
 
-def _checked_locator(w: _Window, page, ref: str, action: str | None):
+def _checked_locator(w: _Window, page, ref: str, action: str | None, reading: bool = False):
     """Fresh snapshot; ref must still exist with the same role + name and support action (None = any)."""
     old = engine.known(w.graph_key, ref)
     if old is None:
@@ -941,7 +1001,8 @@ def _checked_locator(w: _Window, page, ref: str, action: str | None):
     if action and action not in now.actions:
         raise ChopperError(Code.BROWSER, f"element does not support '{action}'", ref=ref, actions=now.actions)
     loc = page.locator(f"aria-ref={ref}")
-    _acting(w, page, loc)
+    if not reading:
+        _acting(w, page, loc)
     return loc, engine.fingerprint(graph)
 
 
@@ -955,12 +1016,38 @@ def _await_new_tab(w: _Window, page, url: str) -> None:
         page.wait_for_timeout(100)
 
 
+def _await_file(w: _Window, page) -> None:
+    """An empty tab: its file starts, or its address comes, only once the site answers."""
+    end = time.monotonic() + browser_settings().new_tab_wait_s
+    while time.monotonic() < end and not (w.saving or w.downloads or page.is_closed() or page.url not in ("", "about:blank")):
+        _keep_saving(w)
+        page.wait_for_timeout(50)
+
+
+def _files_in(w: _Window, page) -> None:
+    """Until the downloads that have started are in the folder, at most nav_timeout_ms."""
+    end = time.monotonic() + browser_settings().nav_timeout_ms / 1000
+    while w.saving and time.monotonic() < end and not page.is_closed():
+        page.wait_for_timeout(50)
+
+
+def _name_downloads(w: _Window, data: dict[str, Any]) -> None:
+    if w.downloads:
+        data["downloads"], w.downloads = w.downloads, []
+        if empty := [f for f in data["downloads"] if not Path(f).stat().st_size]:
+            data["empty_downloads"] = empty  # the agent must not take these for the files
+
+
 def _after(w: _Window, page, before: str, extra: dict[str, Any] | None = None) -> dict[str, Any]:
     if not page.is_closed():
         _settle(w, page)
     _follow(w)
     if w.page is not None and w.page is not page and not w.page.is_closed():
-        _settle(w, w.page)  # before the next line: an empty tab's file can still be on its way
+        _settle(w, w.page)
+        if w.page.url in ("", "about:blank") and not w.page.evaluate("() => !!document.body?.childNodes.length"):
+            _await_file(w, w.page)
+    if w.page is not None:
+        _files_in(w, w.page)
     if w.downloads and w.before and w.page.url in ("", "about:blank"):
         w.page.close()  # the tab was only there for the download
         _follow(w)
@@ -971,10 +1058,7 @@ def _after(w: _Window, page, before: str, extra: dict[str, Any] | None = None) -
     w.site = _site(page.url)
     data = {"window": w.name, "url": page.url, "title": page.title(), "changed": engine.fingerprint(graph) != before,
             **(extra or {})}
-    if w.downloads:
-        data["downloads"], w.downloads = w.downloads, []
-        if empty := [f for f in data["downloads"] if not Path(f).stat().st_size]:
-            data["empty_downloads"] = empty  # the agent must not take these for the files
+    _name_downloads(w, data)
     return ok(data, resolved_by=RESOLVED_BY, evidence_level=EVIDENCE_UNPROVEN)
 
 
@@ -1022,6 +1106,8 @@ def _raise(w: _Window, state: str) -> dict[str, Any]:
         return ok({"window_state": "headless"})
     got = _set_window(page, state)
     w.user_control = state == "normal"
+    if state != "normal":
+        _unmark(w)
     if state == "normal":
         page.bring_to_front()
     return ok({"window_state": got})
@@ -1046,10 +1132,51 @@ def show_window(window: str, state: str) -> dict[str, Any]:
     return _run(window, lambda w: _raise(w, state))
 
 
-def _needs_approval(w: _Window, reason: str, detail: dict[str, Any]) -> dict[str, Any]:
-    """The guard said no: mcp/guarded.py turns this into a task for the user."""
-    return err(Code.APPROVAL, reason, {"reason": reason, "screen": f"browser:{w.key}", "window": w.name,
-                                       "detail": {"url": w.page.url if w.page else "", **detail}})
+def _needs_approval(w: _Window, reason: str, detail: dict[str, Any], loc=None) -> dict[str, Any]:
+    """The guard said no: mcp/guarded.py turns this into a task for the user. look: a picture of what is asked about, for the
+    user only; mark: frames it on the page itself once the user has the window up."""
+    out = {"reason": reason, "screen": f"browser:{w.key}", "window": w.name, "detail": {"url": w.page.url if w.page else "", **detail}}
+    try:
+        el = loc.element_handle(timeout=browser_settings().action_timeout_ms)
+        out["look"], out["mark"] = _close_up(w.page, el), lambda: _run(w.name, lambda w: _mark(w, el))
+    except Exception:
+        pass  # best effort: the card then has its text only
+    return err(Code.APPROVAL, reason, out)
+
+
+def _close_up(page, el) -> dict[str, Any]:
+    """The element with some of the page around it, as a file; box: where it is in that picture (x, y, width, height as fractions)."""
+    cfg = browser_settings()
+    el.evaluate("e => e.scrollIntoView({block: 'center', inline: 'nearest', behavior: 'instant'})")  # Playwright's own waits for two drawn frames
+    box, (width, height) = el.bounding_box(), page.evaluate("() => [innerWidth, innerHeight]")
+    x, y = max(box["x"] - cfg.look_margin_px, 0), max(box["y"] - cfg.look_margin_px / 2, 0)
+    w, h = min(box["x"] + box["width"] + cfg.look_margin_px, width) - x, min(box["y"] + box["height"] + cfg.look_margin_px / 2, height) - y
+    jpg = page.screenshot(type="jpeg", quality=80, clip={"x": x, "y": y, "width": w, "height": h}, timeout=cfg.action_timeout_ms)
+    return {"file": usertasks.save_look(jpg), "box": [(box["x"] - x) / w, (box["y"] - y) / h, box["width"] / w, box["height"] / h]}
+
+
+def _mark(w: _Window, el) -> dict[str, Any]:
+    """Chrome's own mark, as in its developer tools: the page is not changed and cannot notice."""
+    _unmark(w)
+    el.scroll_into_view_if_needed(timeout=browser_settings().action_timeout_ms)
+    b = el.bounding_box()
+    cdp = w.marking = w.context.new_cdp_session(w.page)
+    cdp.send("DOM.enable")
+    cdp.send("Overlay.enable")
+    node = cdp.send("Runtime.evaluate", {"expression": f"document.elementFromPoint({b['x'] + b['width'] / 2}, {b['y'] + b['height'] / 2})"})
+    orange = {"r": 255, "g": 122, "b": 0}
+    cdp.send("Overlay.highlightNode", {"objectId": node["result"]["objectId"], "highlightConfig": {
+        "showInfo": False, "contentColor": {**orange, "a": .2}, "paddingColor": {**orange, "a": .2}, "borderColor": {**orange, "a": .9}}})
+    return ok({"marked": True})
+
+
+def _unmark(w: _Window) -> None:
+    cdp, w.marking = w.marking, None
+    if cdp is not None:
+        try:
+            cdp.detach()
+        except Exception:
+            pass  # its page is gone, and the mark with it
 
 
 _FIELD_ROLES = {"textbox", "searchbox", "combobox", "checkbox", "radio", "switch", "spinbutton", "slider", "option"}
@@ -1199,13 +1326,23 @@ def navigate(url: str, window: str = "main", second_window_reason: str = "") -> 
         w.filled = False
         page = _page(w)
         _keep_saving(w)
-        page.goto(url, wait_until="commit")
-        _loaded(w, page)
-        _settle(w, page)
+        try:
+            page.goto(url, wait_until="commit")
+        except Exception as exc:
+            if "Download is starting" not in str(exc):
+                raise
+            end = time.monotonic() + browser_settings().nav_timeout_ms / 1000
+            while not w.downloads and time.monotonic() < end:  # the address was a file: the page before it stays
+                page.wait_for_timeout(50)
+        whole = _loaded(w, page)
+        _settle(w, page, waited=True)
         graph, _ = engine.build(_source(w, page))
         data = {"window": w.name, "url": page.url, "title": page.title(), "node_count": len(graph)}
         data["browser"] = "extension" if w.extension else "chopper"
+        _name_downloads(w, data)
         w.site = _site(page.url)
+        if not whole:
+            data["still_loading"] = "the page's text is there; some pictures or ads were still loading"
         if asked != w.name:
             data["note"] = (f"This site is already open in window '{w.name}', so the page was opened there, in place of the one "
                             f"before, and window '{asked}' was not opened. Go on with window='{w.name}'. If you need both pages "
@@ -1213,7 +1350,11 @@ def navigate(url: str, window: str = "main", second_window_reason: str = "") -> 
         if marker := _block_marker(page):
             data["user_needed"] = marker  # a bot check: ask the user with request_user_browser
         return ok(data, resolved_by="playwright_goto", evidence_level=EVIDENCE_UNPROVEN)
-    return _run(window, go, create=True)
+    out = _run(window, go, create=True)
+    if ((out.get("error") or {}).get("details") or {}).get("opening"):  # about 1 new window in 100 is gone while it opens; nothing happened in it yet
+        close(window, handover=False)
+        out = _run(window, go, create=True)
+    return out
 
 
 # Certain that a click lands on this element: in one piece, enabled, not moving, nothing over it.
@@ -1250,7 +1391,7 @@ def click(ref: str, window: str = "main", guarded: bool = True) -> dict[str, Any
         if guarded:
             node = engine.known(w.graph_key, ref)
             if reason := guard.browser_click_reason(node.role, node.name, loc.evaluate(guard.ELEMENT_INFO_JS)):
-                return _needs_approval(w, reason, {"action": "click", "element": f'{node.role} "{node.name}"'})
+                return _needs_approval(w, reason, {"action": "click", "element": f'{node.role} "{node.name}"'}, loc)
         else:
             _approved(w)
         opens, url = loc.evaluate(_NEW_TAB_JS), page.url
@@ -1261,14 +1402,42 @@ def click(ref: str, window: str = "main", guarded: bool = True) -> dict[str, Any
     return _run(window, go)
 
 
+_VALUE_JS = "el => el.isContentEditable ? el.innerText : el.value"
+# a field where the last letter can be a real key press; a date or number field takes only a whole value
+_KEYED_JS = "el => el.tagName === 'INPUT' && ['', 'text', 'search', 'tel', 'email', 'url'].includes(el.getAttribute('type') || '')"
+
+
+def _fill(loc, text: str) -> str:
+    """Type like a person at the end: some pages look for suggestions only after a key press."""
+    if len(text) > 1 and text[-1].isprintable() and loc.evaluate(_KEYED_JS):
+        loc.fill(text[:-1])
+        loc.press_sequentially(text[-1])
+        if (now := loc.evaluate(_VALUE_JS) or "") and " ".join(text.split()) in " ".join(now.split()):
+            return now
+    loc.fill(text)
+    return loc.evaluate(_VALUE_JS) or ""
+
+
+def _emptied(w: _Window, ref: str, out: dict[str, Any]) -> dict[str, Any]:
+    """After another field was filled: did the page take back the text typed before? Pages do when it was not one of theirs."""
+    if not out.get("ok") or not w.typed or w.typed[0] == ref or w.page.url != w.typed[1]:
+        return out
+    was, _, name = w.typed
+    try:
+        if engine.known(w.graph_key, was) and not (w.page.locator(f"aria-ref={was}").evaluate(_VALUE_JS, timeout=1000) or "").strip():
+            out["data"]["emptied"] = {"ref": was, "field": name, "next": "the page emptied this field after you left it; it probably takes only its own "
+                                      "suggestions: browser_type it again, find_elements the text a second later and click the suggestion"}
+    except Exception:
+        pass  # the field is gone: nothing to say about it
+    return out
+
+
 def type_text(ref: str, text: str, submit: bool, window: str = "main", guarded: bool = True) -> dict[str, Any]:
     def go(w):
         page = _require_page(w)
         loc, before = _checked_locator(w, page, ref, "type")
-        loc.fill(text)
+        current = _fill(loc, text)  # rich editors (contenteditable: ChatGPT, Gemini) have no value and rewrite spaces
         w.filled = True
-        # rich editors (contenteditable: ChatGPT, Gemini) have no value and rewrite spaces
-        current = loc.evaluate("el => el.isContentEditable ? el.innerText : el.value") or ""
         verified = " ".join(text.split()) in " ".join(current.split())  # compared in-process; never echoed
         if not verified:
             return err(Code.BROWSER, "typed text did not read back from the element", {"ref": ref},
@@ -1277,12 +1446,15 @@ def type_text(ref: str, text: str, submit: bool, window: str = "main", guarded: 
             node = engine.known(w.graph_key, ref)
             if reason := guard.browser_enter_reason(node.role, node.name, loc.evaluate(guard.ELEMENT_INFO_JS)):
                 # the text stays typed, so the user can review it; approving types it again and presses Enter
-                return _needs_approval(w, reason, {"action": "type and press Enter", "element": f'{node.role} "{node.name}"'})
+                return _needs_approval(w, reason, {"action": "type and press Enter", "element": f'{node.role} "{node.name}"'}, loc)
         if submit:
             _approved(w) if not guarded else None
             loc.press("Enter")
             w.filled = False
-        return _after(w, page, before, {"value_verified": True, "submitted": submit})
+        name = engine.known(w.graph_key, ref).name
+        out = _emptied(w, ref, _after(w, page, before, {"value_verified": True, "submitted": submit}))
+        w.typed = None if submit or not text.strip() else (ref, page.url, name)
+        return out
     return _run(window, go)
 
 
@@ -1297,7 +1469,7 @@ def read_text(ref: str, offset: int, max_chars: int | None, window: str = "main"
         if "." in ref:  # synthetic ref of a loose text line: Playwright cannot locate it
             raise ChopperError(Code.BROWSER, "this text line has no own ref; read its parent element",
                                ref=ref, parent=ref.rsplit(".", 1)[0])
-        loc, _ = _checked_locator(w, page, ref, None)
+        loc, _ = _checked_locator(w, page, ref, None, reading=True)
         return ok(redacted_page(loc.inner_text(), offset, cap), resolved_by=RESOLVED_BY, evidence_level=EVIDENCE_UNPROVEN)
     return _run(window, go)
 
@@ -1313,20 +1485,43 @@ def redacted_page(text: str, offset: int = 0, cap: int | None = None) -> dict[st
             "truncated": more}
 
 
+# The page notes when each part of it last changed, from the first look on: a text that already stood still for quiet_s is not waited for again.
+_NOTE_JS = """const still = window.__chopperStill ??= (() => {
+    const s = {from: performance.now(), inside: new WeakMap(), whole: new WeakMap()};
+    new MutationObserver(all => {
+      const now = performance.now(), up = new Set();
+      for (const r of all) {
+        if (r.type === 'attributes') s.whole.set(r.target, now);
+        r.addedNodes.forEach(n => s.whole.set(n, now));
+        for (let e = r.target; e && !up.has(e); e = e.parentNode) { up.add(e); s.inside.set(e, now); }
+      }
+    }).observe(document, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden']});
+    s.ms = e => {
+      let at = Math.max(s.from, s.inside.get(e) || 0);
+      for (let a = e; a; a = a.parentNode) at = Math.max(at, s.whole.get(a) || 0);
+      return performance.now() - at;
+    };
+    return s;
+  })();"""
+
 _FIND_JS = """w => {
+  """ + _NOTE_JS + """
   const all = [...document.querySelectorAll(w.css)], e = w.last ? all[all.length - 1] : all[w.nth];
   if (!e) return {n: all.length, text: ''};
   if (e.type === 'password') return {n: all.length, text: '', secret: true};
-  return {n: all.length, text: (['INPUT', 'TEXTAREA'].includes(e.tagName) ? e.value : e.innerText) || ''};
+  const field = ['INPUT', 'TEXTAREA'].includes(e.tagName);  // what is typed changes without the page saying so
+  return {n: all.length, text: (field ? e.value : e.innerText) || '', still: field ? 0 : still.ms(e)};
 }"""
 
 
-def _look(w: _Window, where: dict[str, Any]) -> tuple[str, str]:
-    """(text, mark) of the element at where; the mark changes when the text or the number of such elements does."""
+def _look(w: _Window, where: dict[str, Any]) -> tuple[str, str, float]:
+    """(text, mark, seconds unchanged and without an action of Chopper's) of the element at where; the mark changes when the
+    text or the number of such elements does."""
     out = _require_page(w).evaluate(_FIND_JS, where)
     if out.get("secret"):
         raise ChopperError(Code.POLICY, "a password field cannot be copied")
-    return out["text"].strip(), hashlib.sha256(f"{out['n']}|{out['text']}".encode()).hexdigest()[:16]
+    return out["text"].strip(), hashlib.sha256(f"{out['n']}|{out['text']}".encode()).hexdigest()[:16], \
+        min(out.get("still", 0) / 1000, time.monotonic() - w.acted)
 
 
 def page_state(window: str, where: dict[str, Any] | None = None) -> dict[str, Any] | None:
@@ -1348,7 +1543,7 @@ def copy_text(name: str, ref: str = "", where: dict[str, Any] | None = None, cha
         return err(Code.POLICY, "give either ref or where")
     cfg = browser_settings()
     if ref:
-        out = _run(window, lambda w: ok(_checked_locator(w, _require_page(w), ref, None)[0].evaluate(
+        out = _run(window, lambda w: ok(_checked_locator(w, _require_page(w), ref, None, reading=True)[0].evaluate(
             f"(e, n) => {{ while (n-- && e.parentElement && e.parentElement !== document.body) e = e.parentElement; "
             f"return ({_WHERE_JS})(e); }}", wider)))
         if not out["ok"]:
@@ -1357,13 +1552,13 @@ def copy_text(name: str, ref: str = "", where: dict[str, Any] | None = None, cha
     start = since = time.monotonic()
     last = None
     while True:
-        out = _run(window, lambda w: ok(dict(zip(("text", "mark"), _look(w, where)))))
+        out = _run(window, lambda w: ok(dict(zip(("text", "mark", "still"), _look(w, where)))))
         now = time.monotonic()
         if out["ok"]:
             text, mark = out["data"]["text"], out["data"]["mark"]
             if mark != last:
                 last, since = mark, now
-            elif text and mark != changed_from and now - since >= cfg.quiet_s:
+            elif text and mark != changed_from and max(now - since, out["data"]["still"]) >= cfg.quiet_s:
                 clips.put(name, text)
                 return ok({"window": window, "name": name, "where": where, "mark": mark, **redacted_page(text)},
                           resolved_by="page_text", evidence_level=EVIDENCE_UNPROVEN)
@@ -1522,7 +1717,7 @@ def press_key(key: str, window: str = "main", guarded: bool = True) -> dict[str,
             info = page.evaluate(_FOCUSED_JS)
             if info and info["tag"] in ("input", "textarea", "select") or (info and info.get("in_form")):
                 if reason := guard.browser_enter_reason(info["role"], info["name"], info):
-                    return _needs_approval(w, reason, {"action": f"press {key}", "element": f'{info["role"]} "{info["name"]}"'})
+                    return _needs_approval(w, reason, {"action": f"press {key}", "element": f'{info["role"]} "{info["name"]}"'}, page.locator("*:focus"))
         if not guarded:
             _approved(w)
         page.keyboard.press(key)
@@ -1535,40 +1730,58 @@ def is_open(name: str) -> bool:
     return w is not None and w.open
 
 
-_TEXT_JS = "() => (document.body ? document.body.innerText : '').replace(/\\s+/g, ' ')"
+_DIGIT = re.compile(r"\d")
+_TEXT_JS = "() => { " + _NOTE_JS + " return (document.body ? document.body.innerText : '').replace(/\\s+/g, ' '); }"
 
 
 def wait(window: str = "main", text: str = "", gone: bool = False, timeout_s: float | None = None) -> dict[str, Any]:
     """Until the page shows text (gone: no longer shows it); without text, until the page's text stops changing (a
     streamed answer). Short looks on the window's thread, so its live view goes on and navigations do no harm.
-    shortcut: the main frame's text only; a page with a running clock never settles."""
+    A counter that runs on (an ad's "ends in 07:43:29") is not waited for.
+    shortcut: the main frame's text only."""
     cfg = browser_settings()
     want, limit = " ".join(text.split()).casefold(), min(timeout_s or cfg.wait_timeout_s, cfg.wait_max_s)
     if gone and not want:
         return err(Code.POLICY, "gone needs text")
     start = time.monotonic()
-    last, since = None, start
+    last, since, moved, trouble, ticks = None, start, "", None, 0
     while True:
         out = _run(window, lambda w: ok({"text": _require_page(w).evaluate(_TEXT_JS)}))
         now = time.monotonic()
         if out["ok"]:
             seen = out["data"]["text"]
             if seen != last:
-                last, since = seen, now
+                tick = last is not None and _DIGIT.sub("0", last) == _DIGIT.sub("0", seen)
+                if last is not None:
+                    at = len(os.path.commonprefix((last, seen)))
+                    moved = seen[max(0, at - cfg.moved_chars // 2):at + cfg.moved_chars // 2]
+                ticks += tick
+                if not tick or ticks <= cfg.counter_ticks:
+                    since = now
+                last = seen
             if ((want in seen.casefold()) != gone) if want else (seen.strip() and now - since >= cfg.quiet_s):
                 return ok({"window": window, "waited_s": round(now - start, 1), "chars": len(seen)},
                           resolved_by="page_text", evidence_level=EVIDENCE_UNPROVEN)
         elif not is_open(window):
             return out
+        else:
+            trouble = (out["error"] or {}).get("message")
         if now - start >= limit:
-            return err(Code.TIMEOUT, "the page did not get there in time", {"window": window, "timeout_s": limit})
+            why = {"last_change": moved, "still_for_s": round(now - since, 1), "chars": len(last or ""), "trouble": trouble}
+            return err(Code.TIMEOUT, "the page did not get there in time", {"window": window, "timeout_s": limit, **why})
         time.sleep(cfg.wait_poll_s)
 
 
 _SELECTED_JS = "e => e.tagName === 'SELECT' ? [...e.selectedOptions].map(o => [o.label.trim(), o.value]) : null"
 
 
-def select_option(ref: str, value: str, window: str = "main") -> dict[str, Any]:
+# what a nameless field is about, for the user's card: the nearest words around it, without its own options
+_AROUND_JS = r"""e => { for (let b = e.parentElement; b && b !== document.body; b = b.parentElement) {
+  const c = b.cloneNode(true); c.querySelectorAll('select,script,style').forEach(x => x.remove());
+  const t = c.textContent.replace(/\s+/g, ' ').trim(); if (t) return t.length > 200 ? t.slice(0, 199) + '…' : t; } return 'a list without a name'; }"""
+
+
+def select_option(ref: str, value: str, window: str = "main", guarded: bool = True) -> dict[str, Any]:
     """Pick an option of a native <select> by its visible label (or its value), read back."""
     def go(w):
         page = _require_page(w)
@@ -1582,11 +1795,14 @@ def select_option(ref: str, value: str, window: str = "main") -> dict[str, Any]:
             next((o for o in labels if o[1] == value), None)
         if hit is None:  # option texts may be personal: the count only, never the list
             return err(Code.BROWSER, "no option with that label or value", {"ref": ref, "options": len(labels)})
+        node = engine.known(w.graph_key, ref)
+        if guarded and (reason := guard.browser_select_reason(node.name or loc.evaluate(_AROUND_JS), hit[0])):
+            return _needs_approval(w, reason, {"action": "choose", "element": f'{node.role} "{node.name}"', "option": hit[0]}, loc)
         loc.select_option(value=hit[1])
         if hit[1] not in [v for _, v in loc.evaluate(_SELECTED_JS)]:
             return err(Code.BROWSER, "the selected option did not read back", {"ref": ref})
         w.filled = True
-        return _after(w, page, before, {"value_verified": True})
+        return _emptied(w, ref, _after(w, page, before, {"value_verified": True}))
     return _run(window, go)
 
 
@@ -1602,7 +1818,7 @@ def check(ref: str, checked: bool, window: str = "main", guarded: bool = True) -
             return _after(w, page, before, {"value_verified": True, "unchanged": True})
         if guarded and checked:  # "I agree to the terms": same rule as clicking it
             if reason := guard.browser_click_reason(node.role, node.name, loc.evaluate(guard.ELEMENT_INFO_JS)):
-                return _needs_approval(w, reason, {"action": "check", "element": f'{node.role} "{node.name}"'})
+                return _needs_approval(w, reason, {"action": "check", "element": f'{node.role} "{node.name}"'}, loc)
         elif not guarded:
             _approved(w)
         loc.set_checked(checked, force=_ready(loc))
@@ -1610,7 +1826,7 @@ def check(ref: str, checked: bool, window: str = "main", guarded: bool = True) -
         if loc.is_checked() != checked:
             return err(Code.BROWSER, "the element did not read back as " + ("checked" if checked else "unchecked"),
                        {"ref": ref})
-        return _after(w, page, before, {"value_verified": True})
+        return _emptied(w, ref, _after(w, page, before, {"value_verified": True}))
     return _run(window, go)
 
 
@@ -1628,6 +1844,28 @@ def _can_hand_over(w: _Window) -> bool:
     cfg = browser_settings()
     return (screens_settings().handover and cfg.persistent and not cfg.headless and not w.adopt_tid
             and w.open)
+
+
+# something typed that is still on the page: a form filled in and not sent
+_LEFT_JS = """() => [...document.querySelectorAll('input,textarea,[contenteditable=""],[contenteditable="true"]')].some(e =>
+  e.getClientRects().length && !e.readOnly && !['hidden','submit','button','reset','checkbox','radio','image','color','range'].includes(e.type)
+  && ((e.isContentEditable ? e.innerText : e.value) || '').trim())"""
+
+
+def close_done(window: str) -> dict[str, Any]:
+    """A replay of a batch is done: close its window, one per row would pile up. A form it filled and did not send stays for the user."""
+    def go(w):
+        page, end = _require_page(w), time.monotonic() + browser_settings().action_timeout_ms / 1000
+        while w.sending and time.monotonic() < end:  # closing now would cut off a save; many forms are emptied only after it
+            page.wait_for_timeout(30)
+        _settle(w, page)
+        return ok({"left": bool(w.sending or page.evaluate(_LEFT_JS))})
+
+    try:
+        left = _run(window, go)["data"]["left"]
+    except Exception:
+        left = True  # cannot tell: leave it to the user
+    return close(window, handover=None if left else False)
 
 
 def close(window: str = "main", handover: bool | None = None) -> dict[str, Any]:
@@ -1663,10 +1901,12 @@ def close(window: str = "main", handover: bool | None = None) -> dict[str, Any]:
             usertasks.cancel(t.id)
     paths = (frame_file(w.key),) if _read_meta(w.key).get("handed") else (frame_file(w.key), meta_file(w.key))
     for path in paths:
-        try:
-            path.unlink(missing_ok=True)
-        except OSError:
-            pass  # the viewer is reading it; it goes stale and the viewer stops showing it
+        for _ in range(20):
+            try:
+                path.unlink(missing_ok=True)
+                break
+            except OSError:  # Windows: the app is reading it this moment. Left there, a page's picture stayed on disk and its tile said "busy"
+                time.sleep(.05)
     engine.GRAPHS.pop(w.graph_key, None)
     engine.FINGERPRINTS.pop(w.graph_key, None)
     return out
@@ -1706,6 +1946,17 @@ def kept_key(key: str) -> str:
     return f"{os.getpid()}_{_kept_name(key)}"
 
 
+def _still_there(target_id: str | None) -> bool:
+    port = _port_alive()
+    if not port or not target_id:
+        return False
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=5) as r:
+            return any(t["id"] == target_id for t in json.load(r))
+    except OSError:
+        return False
+
+
 def adopt(key: str) -> str | None:
     """The Chopper app: take over a window another Chopper process handed over (or left behind when it died) and
     keep streaming it as its own, until the user closes it. Returns the new window name."""
@@ -1713,7 +1964,7 @@ def adopt(key: str) -> str | None:
     tid = meta.get("target_id")
     meta_file(key).unlink(missing_ok=True)
     frame_file(key).unlink(missing_ok=True)
-    if not tid:
+    if not _still_there(tid):  # looked for in the browser it took 10 s each, and the windows that are open waited behind it
         return None
     name = _kept_name(key)
     with _WLOCK:

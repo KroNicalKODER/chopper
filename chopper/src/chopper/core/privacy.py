@@ -38,8 +38,6 @@ _FEATURES_OFF = ("AvoidUnnecessaryBeforeUnloadCheckSync", "DestroyProfileOnBrows
                  "PreconnectToSearch")  # opened a connection to www.google.com at every start
 _NOWHERE = "http://127.0.0.1:9"
 BROWSER_ARGS = ("--disable-features=" + ",".join(_FEATURES_OFF),
-                # the browser's own sign-in check and component updates (2026-12-29); websites, also Google's, are not affected
-                f"--gaia-url={_NOWHERE}", f"--component-updater=url-source={_NOWHERE}",
                 "--disable-domain-reliability", "--disable-crash-reporter", "--no-pings",
                 # a minimized real window must keep rendering and running timers (live view, waits)
                 "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
@@ -47,6 +45,10 @@ BROWSER_ARGS = ("--disable-features=" + ",".join(_FEATURES_OFF),
                 # QUIC binds a UDP socket on all interfaces, the only listener a real window opens (2026-11-01):
                 # Windows Firewall asked the user for admin approval because of it
                 "--disable-quic")
+
+# Chopper's own Chromium only: its sign-in check and component updates (2026-12-29); websites, also Google's, are not affected.
+# Google Chrome keeps its updates, and shows a warning bar for the first one. shortcut: a visible Chromium window shows that bar too
+CHROMIUM_ARGS = (f"--gaia-url={_NOWHERE}", f"--component-updater=url-source={_NOWHERE}")
 
 
 # Chrome mode (the user's Google Chrome, opt-in): what can be switched off without breaking Google sign-in. Metrics stay
@@ -64,4 +66,5 @@ def apply() -> None:
 def browser_args(block_hosts: tuple[str, ...]) -> list[str]:
     """Switch list for Chopper's browser; block_hosts resolve as not found (Edge's own services and telemetry)."""
     rules = ", ".join(f"MAP {h} ~NOTFOUND" for h in block_hosts)
-    return [*BROWSER_ARGS, f"--host-resolver-rules={rules}"] if rules else list(BROWSER_ARGS)
+    args = [*BROWSER_ARGS, *CHROMIUM_ARGS]
+    return [*args, f"--host-resolver-rules={rules}"] if rules else args

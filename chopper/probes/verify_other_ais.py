@@ -186,6 +186,12 @@ async def main():
         check(f"11 a background worker runs on the AI that asked for it, as a worker ({done and done.state}, {done and done.result!r})",
               done and done.state == "done" and "Chopper answered" in done.result and env["CHOPPER_AGENT_ROLE"] == "worker")
 
+        before = len(seen("started"))
+        w = workers.request("prices", "ten prices")
+        done = await until(lambda: (x := workers.get(w.id)) and x.state in workers.FINAL and x, 120)
+        check(f"11b its program dies halfway: a new one reads what was found and finishes ({done and done.state}, {done and done.restarts} restart)",
+              done and done.state == "done" and done.restarts == 1 and "Croma: 23499" in done.result and len(seen("started")) == before + 2)
+
         viewer.terminate()
         viewer.wait(10)
         viewer = app("viewer2.log")

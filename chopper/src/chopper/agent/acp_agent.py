@@ -282,7 +282,8 @@ class AcpAdapter(Metered):
         if isinstance(exc, AcpError) and exc.code == _SIGN_IN:
             self.log.add("error", text=f"{self.ai.name} needs you to sign in first.", data={"sign_in": True})
         else:
-            self.log.add("error", text="Stopped." if self._stopping else f"{exc}. Send again to go on.")
+            died = not self._stopping and self._proc is not None and self._proc.poll() is not None  # not: stopped by the user or for a tool of its own
+            self.log.add("error", text="Stopped." if self._stopping else f"{exc}. Send again to go on.", data={"crashed": True} if died else {})
 
     def sign_in(self) -> None:
         """The user signs in with the AI's own page or window; Chopper sees no password."""

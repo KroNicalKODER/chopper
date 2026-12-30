@@ -9,6 +9,7 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel
 
 from ..core import usertasks
+from ..core.changes import Signal
 from ..core.paths import DATA_DIR
 from ..core.settings import agent_settings
 from .usage import Usage
@@ -25,15 +26,21 @@ class AgentEvent(BaseModel):
 
 
 class AgentAdapter(Protocol):
+    """When its process dies by itself in the middle of a turn, the turn ends with an "error" event with data["crashed"]: that is all
+    viewer/workers.py needs to let another agent go on from the findings, whichever AI it is."""
     id: str
     usage: Usage
     asking: bool  # paused at its budget with a message waiting for the user's answer
 
     def send(self, message: str) -> None: ...
+    def charge(self, usd: float, what: str) -> None: ...
     def events(self, since: int) -> list[AgentEvent]: ...
     @property
     def busy(self) -> bool: ...
     def stop(self) -> None: ...
+
+
+NEWS = Signal()  # some adapter has a new event, or began or ended a turn
 
 
 class EventLog:
@@ -54,6 +61,7 @@ class EventLog:
             if self._path:
                 with self._path.open("a", encoding="utf-8") as f:
                     f.write(event.model_dump_json() + "\n")
+        NEWS.bump()
 
     def since(self, n: int) -> list[AgentEvent]:
         with self._lock:
@@ -70,6 +78,17 @@ class Metered:
         self._gate = threading.RLock()
         self._held: list[str] = []
         self._task: str | None = None
+
+    _busy = False
+
+    @property
+    def busy(self) -> bool:
+        return self._busy
+
+    @busy.setter
+    def busy(self, value: bool) -> None:
+        self._busy = value
+        NEWS.bump()
 
     @property
     def asking(self) -> bool:
@@ -96,6 +115,16 @@ class Metered:
                              data=self.usage.view())
             self.log.add("done", ok=ok, text=text,
                          data={**data, "turn_usd": turn_usd, "used_usd": round(self.usage.spent, 4)})
+
+    def charge(self, usd: float, what: str) -> None:
+        """A background agent of this chat spent it: one budget for the whole job."""
+        if usd <= 0:
+            return
+        with self._gate:
+            self.usage.add(usd)
+            self.log.add("notice", text=f"{what} used ${usd:.2f}. Together: "
+                         + (self.usage.describe() if self.usage.budget else f"${self.usage.spent:.2f}") + ".",
+                         data={**self.usage.view(), "charged": usd})
 
     def _ask(self) -> None:
         full = self.usage.level >= self.usage.pauses[-1]
@@ -180,13 +209,14 @@ def remember_user_text(message: str) -> None:
 
 def make_adapter(system_extra: str = "", env: dict[str, str] | None = None, fresh_chat: bool = True,
                  store: Path | None = None, label: str = "The chat agent", ai: str = "",
-                 fast: bool = False) -> AgentAdapter:
+                 fast: bool = False, budget: float | None = None) -> AgentAdapter:
     """ai: which one, "" = the configured default. The main chat agent (fresh_chat) or a background worker (its own prompt and environment). store: a chat's
     transcript file, kept across restarts (with the CLI's session id next to it, so the conversation resumes). fast: think less
     (the default agent CLI only)."""
     if fresh_chat:
         known_terms_file().unlink(missing_ok=True)  # a new chat: the previous conversation's words are not in this context
-    budget = agent_settings().chat_budget_usd if store else agent_settings().worker_budget_usd  # workers keep no transcript
+    if budget is None:
+        budget = agent_settings().chat_budget_usd if store else agent_settings().worker_budget_usd  # workers keep no transcript
     from .catalog import CATALOG, DEFAULT, start_with
     default = start_with()
     ai = CATALOG.get(ai) or (CATALOG.get(default) if ai != DEFAULT else None)

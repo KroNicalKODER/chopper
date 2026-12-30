@@ -101,10 +101,62 @@ async def main():
             check(f"Stop all stops every active agent ({states(more)})", ok)
             await b.close()
 
+        # findings: kept word for word, also from a stopped worker; the last turn alone is not the result
+        from chopper.agent import AgentEvent
+        from chopper.viewer.workers import _said
+        said = _said([AgentEvent(n=0, kind="text", text="ten prices"), AgentEvent(n=1, kind="done", text="ten prices"),
+                      AgentEvent(n=2, kind="user", text="the user answered"), AgentEvent(n=3, kind="done", text="that is all")])
+        os.environ.update({workers.ROLE_ENV: "worker", workers.ID_ENV: more[0]})
+        from chopper.core.redaction.boundary import redact_value
+        hidden = redact_value('Email asha.rao@example.com')
+        w = build_server()
+        saved = [await call(w, "save_finding", text=t) for t in ("Croma: 23499", hidden)]
+        own = (await call(w, "read_findings"))["data"]["findings"]
+        raw = [f.text for f in workers.findings(more[0])]
+        for k in (workers.ROLE_ENV, workers.ID_ENV):
+            os.environ.pop(k)
+        got = next(x for x in (await call(s, "list_workers"))["data"]["workers"] if x["worker_id"] == more[0])
+        again = next(x for x in (await call(s, "wait_for_workers", timeout_s=1))["data"]["workers"] if x["worker_id"] == more[0])
+        check(f"a stopped worker's findings reach the main agent, once ({got['findings']}); its result keeps every turn's end ({said!r})",
+              all(x["ok"] for x in saved) and got["state"] == "stopped" and len(got["findings"]) == 2 and "23499" in got["findings"][0]
+              and "{{" in hidden and raw[1] == "Email asha.rao@example.com" and "asha" not in json.dumps([got, own]) and len(own) == 2 and own[0]["at"]
+              and not again["findings"] and said == "ten prices\n\nthat is all")
+        check("the main agent has no save_finding", "save_finding" not in [t.name for t in await s.list_tools()])
+
         os.environ[workers.ROLE_ENV] = "worker"
         out = await call(s, "start_worker", title="nested", task="x")
         os.environ.pop(workers.ROLE_ENV)
         check("a worker cannot start workers", not out["ok"] and out["error"]["code"] == "POLICY")
+
+        # a worker whose process dies is started again once and told to go on from its findings; a finished one never is
+        from chopper.viewer import workers as pool_file
+
+        class Dying:
+            def __init__(self, *a, **k):
+                self.told, self.log, self.usage, self.busy, self.asking = [], [], Usage(1.0), False, False
+                made.append(self)
+
+            def send(self, m):
+                self.told.append(m)
+                self.log = [AgentEvent(n=0, kind="text", text="half")] + ([AgentEvent(n=1, kind="error", text="exited", data={"crashed": True})]
+                            if len(made) <= dies else [AgentEvent(n=1, kind="done", text="the rest")])
+
+            def events(self, _):
+                return self.log
+
+            def stop(self):
+                pass
+        from chopper.agent.usage import Usage
+        real, ends = pool_file.make_adapter, []
+        pool_file.make_adapter, pool_file.surface.ensure_shared = Dying, lambda: None
+        for dies in (1, 9):
+            made, pool, w = [], pool_file.Pool(), workers.request("dies", "ten prices")
+            for _ in range(8):
+                pool.tick()
+            ends.append((workers.get(w.id).state, len(made), ["read_findings" in m.told[0] for m in made]))
+        pool_file.make_adapter = real
+        check(f"a crashed worker is started again once and told to read its findings ({ends})",
+              ends == [("done", 2, [False, True]), ("failed", 2, [False, True])])
 
         os.environ["CHOPPER_AGENT_ADAPTER"] = "agent-cli"
         from chopper.core.settings import agent_settings

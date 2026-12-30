@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from ..core.changes import Signal
 from ..core.discovery import Node, engine
 from ..core.redaction.boundary import redact_value
 from ..core.settings import browser_settings, replay_settings
@@ -24,6 +25,9 @@ from .record import make_step, norm
 
 _JS = f"window.__chopperWhere = {surface._WHERE_JS.strip()};\n" + Path(__file__).with_name("teach.js").read_text(encoding="utf-8")
 _PARAM = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+
+
+CHANGED = Signal()  # a step or note was recorded, or teaching ended by itself
 
 
 class _State:
@@ -64,7 +68,7 @@ def _on_event(w, ev: dict[str, Any]) -> None:
     """Binding callback: Playwright calls made here deadlock, so queue the work behind it on the window's thread."""
     with _S.lock:
         _S.last_act = time.monotonic()
-    w.exec.submit(_record, w, ev, _S.cache)
+    w.exec.submit(_record, w, ev, _S.cache).add_done_callback(lambda _: CHANGED.bump())
 
 
 def _same(a: str, b: str) -> bool:
@@ -126,10 +130,10 @@ def _record(w, ev: dict[str, Any], before: dict[str, Node] | None) -> None:
         pass
     if before:
         graphs.append(before)
-    node, path = None, ""
+    node, path, nth = None, "", None
     for g in graphs:
         if node := _match(g, ev):
-            path = engine.path_of(g, node.ref)
+            path, nth = engine.path_of(g, node.ref), engine.nth_of(g, node.ref)
             break
     with _S.lock:
         if not _S.active:
@@ -141,7 +145,7 @@ def _record(w, ev: dict[str, Any], before: dict[str, Node] | None) -> None:
         role = node.role if node else ev.get("role", "generic")
         label = f'{role} "{name}"' if name else role
         el = {"$element": {"target": {"surface": "browser", "window": _window()}, "keyword": name or role,
-                           "path": path or label}}
+                           "path": path or label, **({"nth": nth} if nth else {})}}
         last = _S.steps[-1] if _S.steps else None
         if ev["k"] == "click":
             _S.steps.append({"tool": "browser_click", "inputs": {"ref": el, "window": _window()},
@@ -182,6 +186,7 @@ def _on_nav(w, frame) -> None:
         if not (last and last["tool"] == "browser_navigate" and last["inputs"]["url"] == frame.url):
             _S.steps.append({"tool": "browser_navigate", "inputs": {"url": frame.url, "window": _window()},
                              "label": frame.url, "unsure": False})
+    CHANGED.bump()
 
 
 def _pump(run: int) -> None:
@@ -196,6 +201,7 @@ def _pump(run: int) -> None:
                 if _S.active and _S.run == run:
                     _S.active = False
                     _S.notes.append("Teaching ended when the page was closed or stopped. The steps so far are kept.")
+            CHANGED.bump()
             return
         time.sleep(browser_settings().teach_snapshot_s)
 

@@ -7,10 +7,10 @@ from pathlib import Path
 from typing import Any, Callable, Protocol
 
 import psutil
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 from sqlalchemy.orm import aliased
 
-from ..core.paths import CHOPPER_DB
+from ..core.paths import CHOPPER_DB, DB_CHANGED
 from .engine import make_engine, make_sessionmaker, upgrade
 from .models import AgentAssist, AuditEvent, Chop, ChopVersion, Repair, Run, Step, StepResult, utc_now
 
@@ -77,12 +77,20 @@ class ChopStore(Protocol):
     def audit(self, kind: str, detail: dict[str, Any], run_id: str | None = None) -> str: ...
 
 
+def _tell(_session: Any) -> None:
+    try:
+        DB_CHANGED.touch()
+    except OSError:
+        pass  # the app's own look finds it
+
+
 class SqliteChopStore:
     def __init__(self, path: Path = CHOPPER_DB, migrate: bool = True) -> None:
         if migrate:
             upgrade("chop", path)
         self._engine = make_engine(path)
         self._session = make_sessionmaker(self._engine)
+        event.listen(self._session, "after_commit", _tell)
 
     def close(self) -> None:
         self._engine.dispose()

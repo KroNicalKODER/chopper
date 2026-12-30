@@ -17,6 +17,7 @@ RUN.mkdir(parents=True)
 os.environ.update(CHOPPER_DB=str(RUN / "chopper.db"), CHOPPER_LOGS_DIR=str(RUN / "logs"), CHOPPER_REPAIR_HOLD_S="0",
                   CHOPPER_BROWSER_HEADLESS="true", CHOPPER_BROWSER_PERSISTENT="false", CHOPPER_BROWSER_MODE="chromium",
                   CHOPPER_GUARD_ENABLED="true", CHOPPER_SCREENS_HANDOVER="false", CHOPPER_TASKS_OPEN_VIEWER="false")
+from chopper.core import usertasks  # noqa: E402
 from chopper.db.store import SqliteChopStore  # noqa: E402
 from chopper.mcp.server import build_server  # noqa: E402
 from chopper.surfaces.browser import surface  # noqa: E402
@@ -31,6 +32,9 @@ PAGE = """<!doctype html><title>Apply</title><h1>Application</h1>
 <label><input type=radio name=rel id=ry value=yes onchange=upd()> Yes</label>
 <label><input type=radio name=rel id=rn value=no onchange=upd()> No</label></fieldset>
 <label><input type=checkbox id=terms> I agree to the terms</label>
+<label>Privacy policy <select id=policy onchange="keys.textContent+=' policy='+policy.value"><option value="">Choose</option>
+<option value=yes>I Agree</option></select></label>
+<div><p>If you agree with our Privacy Policy, please check the box below. Our policy is long, so these words are longer than a label may be.</p><div><select id=bare><option value="">Select...</option><option>I Agree</option></select></div></div>
 <label>Notes <input id=notes></label>
 </form>
 <div role=combobox aria-label="Fancy picker" tabindex=0>Pick</div>
@@ -102,6 +106,21 @@ async def main():
         terms = await call(s, "browser_check", ref=await ref(s, "I agree to the terms"), checked=True)
         check("3 checking 'I agree to the terms' waits for the user's approval (task id), not ticked",
               not terms["ok"] and terms["error"]["code"] == "APPROVAL" and terms["error"]["details"].get("task_id"))
+
+        agree = await call(s, "browser_select_option", ref=await ref(s, "Privacy policy", "combobox"), value="I Agree")
+        before = await text(s, "Keys")
+        task_id = agree["error"]["details"].get("task_id") if not agree["ok"] else None
+        if task_id:
+            usertasks.decide(task_id, "approve")
+            await call(s, "wait_for_user_tasks", timeout_s=20)
+        check("3b choosing 'I Agree' in a drop-down waits too, and is chosen only after Approve",
+              task_id and "policy=yes" not in before and "policy=yes" in await text(s, "Keys"))
+
+        nameless = await call(s, "find_elements", target={"surface": "browser"}, keywords=["combobox"])
+        bare = next(m["ref"] for m in nameless["data"]["results"][0]["matches"] if m["path"].endswith("> combobox"))
+        card = await call(s, "browser_select_option", ref=bare, value="I Agree")
+        check(f"3c the card for a list without a name says what it is about ({card['error']['message'][:160]})",
+              "agree with our Privacy Policy" in card["error"]["message"])
 
         await call(s, "browser_type", ref=await ref(s, "Notes", "textbox"), text="hello")
         keys = [await call(s, "browser_press_key", key=k) for k in ("ArrowLeft", "Control+A", "Escape")]
