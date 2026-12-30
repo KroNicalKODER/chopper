@@ -2,6 +2,7 @@
 a local site that keeps what arrives, no model. Run: .\\.venv\\Scripts\\python.exe probes\\verify_run_form.py   (cwd = chopper/)
 """
 import asyncio
+import contextlib
 import json
 import os
 import subprocess
@@ -18,6 +19,7 @@ PORT = 8861
 os.environ.update(CHOPPER_VIEWER_LOCK="false", CHOPPER_DB=str(RUN / "chopper.db"), CHOPPER_LOGS_DIR=str(RUN / "logs"), CHOPPER_DATA_DIR=str(RUN / "data"),
                   CHOPPER_ARTIFACTS_DIR=str(RUN / "files"), CHOPPER_AGENT_ADAPTER="stub", CHOPPER_VIEWER_PORT=str(PORT), CHOPPER_TASKS_OPEN_VIEWER="false",
                   CHOPPER_BROWSER_MODE="chromium", CHOPPER_BROWSER_HEADLESS="true", CHOPPER_BROWSER_PROFILE_DIR=str(RUN / "profile"))
+import psutil  # noqa: E402
 from playwright.async_api import async_playwright  # noqa: E402
 
 from chopper.mcp.server import build_server  # noqa: E402
@@ -192,7 +194,9 @@ async def main():
             check("7 the runs are on the board, with 0 AI calls, and the page has no errors", len(runs) >= 6 and not any(r["ai_calls"] for r in runs) and errors == [], (len(runs), errors))
             await b.close()
     finally:
-        subprocess.run(["taskkill", "/PID", str(app.pid), "/T", "/F"], capture_output=True)
+        for p in [*psutil.Process(app.pid).children(recursive=True), psutil.Process(app.pid)]:
+            with contextlib.suppress(psutil.Error):
+                p.kill()
         site.shutdown()
     print(f"\n{sum(CHECKS)}/{len(CHECKS)} checks passed; artifacts in {RUN}", flush=True)
     os._exit(0 if len(CHECKS) == 7 and all(CHECKS) else 1)

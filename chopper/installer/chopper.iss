@@ -41,6 +41,7 @@ Filename: "{app}\chopper-runtime\pythonw.exe"; Parameters: "-m chopper"; Descrip
 Filename: "{app}\chopper-runtime\python.exe"; Parameters: "-m chopper --quit"; Flags: runhidden; RunOnceId: "Quit"
 
 [UninstallDelete]
+Type: files; Name: "{app}\first_run.lock"
 Type: filesandordirs; Name: "{app}\chopper-runtime"
 Type: filesandordirs; Name: "{app}\chopper-models"
 

@@ -107,7 +107,7 @@ jobs:
           - part: windows
             tests: silent_browser browser_windows downloads new_tabs one_window quick_click page_pictures
           - part: app
-            tests: watch_speed multi_chat chop_chain web_search approval_news fast_mode other_ais connect_agent usage_notices any_file
+            tests: watch_speed multi_chat chop_chain web_search approval_news fast_mode other_ais connect_agent usage_notices any_file signals run_form slow_page
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/chopper

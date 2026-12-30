@@ -71,7 +71,7 @@ def watch(step, names=("a", "b")):
         time.sleep(wait)
         print(f"{step} +{time.monotonic() - t0:.1f}s", {n: bounds(n) for n in names}, flush=True)
     if SHOTS and sys.platform == "darwin":
-        SHOTS.mkdir(exist_ok=True)
+        SHOTS.mkdir(parents=True, exist_ok=True)
         subprocess.run(["screencapture", "-x", str(SHOTS / f"{step.replace(' ', '_')}.png")])
 
 

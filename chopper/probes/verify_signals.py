@@ -31,7 +31,7 @@ if OFF:
 from chopper.agent import NEWS  # noqa: E402
 from chopper.core import usertasks, workers  # noqa: E402
 from chopper.surfaces.browser import surface  # noqa: E402
-from chopper.surfaces.desktop.winapi import desktops  # noqa: E402
+from chopper.surfaces.desktop import AVAILABLE as DESKTOP  # noqa: E402
 from chopper.trajectory import teach  # noqa: E402
 from chopper.viewer import server as app  # noqa: E402
 
@@ -80,6 +80,21 @@ def python(code):
     return subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
 
+def hidden_desktop():
+    from chopper.surfaces.desktop.winapi import desktops
+
+    name, handle = f"Chopper_probe_{MODE}", []
+    told("2 a hidden desktop is made", "screens", lambda m: any(d["desktop"] == name for d in m["desktops"]),
+         lambda: handle.append(desktops.create_desktop(name)))
+    time.sleep(2)
+
+    def end():
+        desktops.close_desktop(handle[0])
+        app._feeds[name].stop()
+        app._closed.add(name)
+    told("3 and is gone again", "screens", lambda m: not any(d["desktop"] == name and not d["ended"] for d in m["desktops"]), end)
+
+
 def main():
     if OFF:
         app.HUB.poke = lambda *topics: None
@@ -97,16 +112,8 @@ def main():
          lambda: (other.stdin.write("\n"), other.stdin.flush()))
     other.kill()
 
-    name, handle = f"Chopper_probe_{MODE}", []
-    told("2 a hidden desktop is made", "screens", lambda m: any(d["desktop"] == name for d in m["desktops"]),
-         lambda: handle.append(desktops.create_desktop(name)))
-    time.sleep(2)
-
-    def end():
-        desktops.close_desktop(handle[0])
-        app._feeds[name].stop()
-        app._closed.add(name)
-    told("3 and is gone again", "screens", lambda m: not any(d["desktop"] == name and not d["ended"] for d in m["desktops"]), end)
+    if DESKTOP:
+        hidden_desktop()
 
     asker = python("from chopper.core import usertasks as u\nimport os\nt=u.create('approve',f'agent:{os.getpid()}','of a program that dies',{})\nprint(t.id,flush=True)\ninput()")
     tid = asker.stdout.readline().strip()
@@ -137,7 +144,7 @@ def main():
     missed = RUN / "logs" / "missed_signals.log"
     lines = missed.read_text().split("\n") if missed.exists() else []
     topics = sorted({x.split(" ")[-1] for x in lines if x})
-    check("9 the log names what the look had to find", set(topics) >= {"chops", "screens", "tasks", "agents", "chat", "teach"} if OFF
+    check("9 the log names what the look had to find", set(topics) >= {"chops", "tasks", "agents", "chat", "teach"} if OFF
           else not set(topics) - {"screens"}, topics)  # another open Chopper app can hold a closed desktop a little longer
     surface.shutdown()
     print(f"\n{MODE}: {sum(CHECKS)}/{len(CHECKS)} checks passed; artifacts in {RUN}", flush=True)
