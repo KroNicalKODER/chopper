@@ -92,7 +92,7 @@ async def main():
             code, out = api("POST", "/api/chat/ai", {"chat": "c1", "mode": "fast"})
             check(f"3 a chat that has begun keeps its choice ({out.get('error')})", code == 409)
 
-            await page.get_by_role("button", name="New chat").click()
+            await page.get_by_role("button", name="New chat (its own agent)").click()
             await mode.wait_for()
             await mode.select_option("fast")
             await page.wait_for_function("document.getElementById('agentstate').textContent.includes('Fast')")

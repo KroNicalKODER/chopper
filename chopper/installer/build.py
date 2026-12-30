@@ -59,8 +59,8 @@ def packages() -> None:
     next(site.glob("chopper_mcp-*.dist-info/direct_url.json")).unlink()  # names the folder it was built in
     for junk in [*site.rglob("__pycache__"), *site.rglob("tests")]:
         shutil.rmtree(junk, ignore_errors=True)
-    # compiled here, or the first start does it (12 s with nothing on screen); hash-based: copying changes no timestamps
-    subprocess.run([RUNTIME / "python.exe", "-m", "compileall", "-q", "-j", "2", "--invalidation-mode", "unchecked-hash",
+    # compiled here, or the first start does it (12 s with nothing on screen); hash-based: copying changes no timestamps; -B: what Python loads by itself would be written with this folder in it
+    subprocess.run([RUNTIME / "python.exe", "-B", "-m", "compileall", "-q", "-j", "2", "--invalidation-mode", "unchecked-hash",
                     "-s", site, "-p", "site-packages", site])  # a package's own broken sample file is no reason to stop
 
 
