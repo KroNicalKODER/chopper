@@ -131,6 +131,7 @@
     e.preventDefault(); e.stopImmediatePropagation();  // the page must not see the click that picks a text
     if (k !== 'click') return;
     const el = pick || block(e.target);
+    if (el === document.body || el === document.documentElement) return;  // an empty spot, not a text: keep pointing
     endPick(); copied(el, el.innerText);
   }, true);
   addEventListener('keydown', e => {

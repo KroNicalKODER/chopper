@@ -1344,7 +1344,7 @@ async function teachPanel(t){
   $('navteach').hidden=!t.active;
   if(key===teachKey)return;teachKey=key;
   const body=$('teachbody');body.textContent='';
-  const msg=el('p','note');
+  const msg=el('p','note');msg.setAttribute('role','status');
   const list=()=>{const ol=el('ol');for(const s of t.steps){const li=el('li',s.unsure?'unsure':null,stepText(s)+(s.unsure?' (not sure which element)':''));ol.appendChild(li);}return ol;};
   if(mode==='idle'){
     const f=el('form');const u=el('input');u.placeholder='Page to start on, e.g. https://example.com';u.setAttribute('aria-label','Page to start teaching on');
@@ -1381,10 +1381,11 @@ async function teachPanel(t){
     f.append(slug,title,dir,save,drop);
     drop.onclick=async()=>{if(!await sure('Discard the taught steps?','They are not saved as a Chop.','Discard'))return;await post('/api/teach',{action:'discard'});teachKey='';teachPanel();};
     f.onsubmit=async e=>{e.preventDefault();const params={};for(const [i,c,n] of picks)if(c.checked)params[i]=n.value.trim();
+      save.disabled=drop.disabled=true;save.textContent='Saving…';msg.textContent='Saving. The first time can take half a minute.';msg.scrollIntoView({block:'nearest'});
       const r=await post('/api/teach',{action:'save',slug:slug.value.trim(),title:title.value.trim(),params,directions:dir.value});
       if(r.ok){teachKey='';await teachPanel();$('teachbody').prepend(el('p','note','Saved "'+r.slug+'" v'+r.version+
         (r.params.length?' with inputs '+r.params.join(', ')+'. Run it with other values in the Chops view, or ask the agent.':'.')));chops();}
-      else msg.textContent=(r.error&&r.error.message)||'could not save';};
+      else{save.disabled=drop.disabled=false;save.textContent='Save Chop';msg.textContent='Not saved: '+((r.error&&(r.error.message||r.error))||'something went wrong');msg.scrollIntoView({block:'nearest'});}};
     body.append(ol,f,msg);
   }
 }

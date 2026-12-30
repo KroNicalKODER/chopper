@@ -95,11 +95,11 @@ async def main():
         store = SqliteChopStore()
         bad = None
         try:
-            teach.save(store, "Bad Name", "", {})
+            teach.save(store, " !? ", "", {})
         except ValueError as exc:
             bad = str(exc)
-        saved = teach.save(store, "teach-order", "Taught: add an order", {"1": "customer", "2": "city"})
-        check(f"4 saved as a Chop with two inputs, a bad name refused ({saved}, {bad})",
+        saved = teach.save(store, "Teach order", "Taught: add an order", {"1": "Customer", "2": "city"})
+        check(f"4 saved as a Chop with two inputs, an empty name refused, 'Teach order' taken ({saved}, {bad})",
               saved["ok"] and saved["params"] == ["city", "customer"] and bad)
         with sqlite3.connect(RUN / "chopper.db") as db:
             by = db.execute("SELECT created_by FROM chop_version").fetchall()
@@ -139,13 +139,28 @@ async def main():
             await mc.wait_for_selector("#teachbody input[type=checkbox]")
             await mc.check("#teachbody input[type=checkbox]")
             await mc.fill("#teachbody .p input:not([type=checkbox])", "customer")
-            await mc.fill("[aria-label='Chop name']", "ui-order")
+            await mc.fill("[aria-label='Chop name']", "UI order")
             await mc.fill("[aria-label='Chop title']", "Add an order (taught in Mission Control)")
             await mc.screenshot(path=str(RUN / "teach_save.png"))
-            await mc.click("text=Save Chop")
+            during = await mc.evaluate("""() => {const b = [...document.querySelectorAll('#teachbody button')].find(x => x.textContent === 'Save Chop');
+                b.click(); b.click(); return b.textContent + '|' + document.querySelector('#teachbody [role=status]').textContent}""")  # an impatient double click
             await mc.wait_for_selector("#teachbody >> text=Saved", timeout=10000)
             saved_note = await mc.inner_text("#teachbody")
             await b.close()
+        with sqlite3.connect(RUN / "chopper.db") as db:
+            made = db.execute("SELECT count(*) FROM chop_version v JOIN chop c ON c.id = v.chop_id WHERE c.slug = 'ui-order'").fetchone()[0]
+        check(f"9 Save shows that it is working, and pressed twice it saves once ({during!r}, {made} version)", during.startswith("Saving") and made == 1)
+        both = []
+        with teach._S.lock:
+            teach._S.steps = [{"tool": "browser_navigate", "inputs": {"url": base, "window": "teach"}, "label": base, "unsure": False}]
+        def press():
+            try:
+                both.append(teach.save(SqliteChopStore(), "twice", "", {})["ok"])
+            except ValueError as exc:
+                both.append(str(exc))
+        ts = [threading.Thread(target=press) for _ in range(4)]
+        [x.start() for x in ts], [x.join() for x in ts]
+        check(f"10 four saves at the same moment make one Chop ({both})", both.count(True) == 1 and both.count("nothing taught yet") == 3)
         r = json.loads((await s.call_tool("replay", {"slug": "ui-order", "params": {"customer": "Zoya Khan"}})).content[0].text)
         check(f"8 Mission Control: Teach, live steps, Stop, tick an input, Save; the Chop replays with a new value "
               f"({live!r}, {saved_note!r})", 'type "Kiran Das" into textbox "Customer name"' in live

@@ -44,6 +44,7 @@ class _State:
 
 
 _S = _State()
+_SAVING = threading.Lock()  # Save pressed twice saves once
 
 
 def _window() -> str:
@@ -234,6 +235,7 @@ def start(url: str) -> dict[str, Any]:
         _S.active = False
         return out
     threading.Thread(target=_pump, args=(_S.run,), daemon=True, name="chopper-teach-pump").start()
+    threading.Thread(target=redact_value, args=("ready",), daemon=True, name="chopper-teach-warm").start()  # saving needs the privacy model, slow to load
     return status()
 
 
@@ -275,6 +277,13 @@ def _path(raw: str) -> str:
 
 def save(store: ChopStore, slug: str, title: str, params: dict[str, str], directions: str = "") -> dict[str, Any]:
     """params: step index (as shown by status) -> param name, for typed values that change per run."""
+    slug = re.sub(r"[^a-z0-9]+", "-", slug.lower()).strip("-")  # "Add order" is add-order
+    params = {i: re.sub(r"[^a-z0-9]+", "_", n.lower()).strip("_") for i, n in params.items()}
+    with _SAVING:
+        return _save(store, slug, title, params, directions)
+
+
+def _save(store: ChopStore, slug: str, title: str, params: dict[str, str], directions: str) -> dict[str, Any]:
     with _S.lock:
         if _S.active:
             raise ValueError("stop teaching first")
@@ -282,12 +291,12 @@ def save(store: ChopStore, slug: str, title: str, params: dict[str, str], direct
             raise ValueError("nothing taught yet")
         taught = copy.deepcopy(_S.steps)
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,59}", slug or ""):
-        raise ValueError("name: lowercase letters, digits and '-', like 'order-form'")
+        raise ValueError("give the Chop a name of up to 60 letters or digits, like 'Order form'")
     if len(directions) > replay_settings().directions_max_chars:
         raise ValueError(f"directions: at most {replay_settings().directions_max_chars} characters")
     names = list(params.values())
     if len(set(names)) != len(names) or not all(_PARAM.match(n) for n in names):
-        raise ValueError("input names must be distinct, lowercase, like 'customer'")
+        raise ValueError("name every ticked input, each differently, starting with a letter, like 'customer'")
     steps = []
     for i, s in enumerate(taught):
         inputs = s["inputs"]
