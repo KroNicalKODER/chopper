@@ -146,6 +146,13 @@ async def main():
             await until(lambda: len(kinds("text")) == before + 1)
             check("5 Approve in the page delivers the waiting message, once", len(kinds("text")) == before + 1
                   and kinds("text")[-1]["text"].endswith("held 0") and not chat()["usage"]["paused"])
+            await page.click("#nav-board")
+            rows = page.locator(".run.job")
+            await page.wait_for_function("document.querySelector('#aicalls').textContent.includes('1.08')")
+            first, foot = " ".join((await rows.first.inner_text()).split()), await page.inner_text("#aicalls")
+            await page.screenshot(path=str(RUN / "board.png"))
+            check("11 the run board lists what the agent did, with AI calls and cost; the bar at the bottom has the total, background agents included",
+                  await rows.count() >= 6 and "held 0" in first and "$0.12" in first and "1 AI" in first and foot.startswith("AI calls 6 "), f"{first} | {foot}")
             await b.close()
         await say("more", 3)  # 72 % after the held turn, then 84, 96, 108 %
         await say("over")

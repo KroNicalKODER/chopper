@@ -31,6 +31,7 @@ DEMO_CONFIG = os.environ.get("CHOPPER_DEMO_CONFIG", "")  # set by `python -m cho
 DEMO_ROWS = [r.strip() for r in os.environ.get("CHOPPER_DEMO_ROWS", "Acme Corp,Globex,Stark Industries,Wonka Foods").split(",") if r.strip()]
 TASK_NOTIFY_S = float(os.environ.get("CHOPPER_VIEWER_TASK_NOTIFY_S", "1"))  # after an error while telling an agent about a finished task
 AGENTS_LIMIT = int(os.environ.get("CHOPPER_VIEWER_AGENTS_LIMIT", "30"))  # background agents listed in the Agents panel
+JOBS_LIMIT = int(os.environ.get("CHOPPER_VIEWER_JOBS_LIMIT", "15"))  # agents' jobs on the run board
 AGENT_EVENTS = int(os.environ.get("CHOPPER_VIEWER_AGENT_EVENTS", "12"))  # recent steps shown per agent
 SIGNIN_URL = os.environ.get("CHOPPER_VIEWER_SIGNIN_URL", "https://accounts.google.com/")  # opened by "Sign in"
 FILES_SHOWN = int(os.environ.get("CHOPPER_VIEWER_FILES_SHOWN", "8"))  # saved text files listed in the Chops view

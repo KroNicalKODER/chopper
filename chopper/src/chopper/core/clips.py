@@ -1,10 +1,17 @@
 """Copied text: browser_copy_text keeps an element's whole text here, in memory only, and a later step puts it anywhere
-with {{copied:<name>}} (typed into a page, saved to a file). A replay has its own set, so parallel runs never mix."""
+with {{copied:<name>}} (typed into a page, saved to a file, given to a program). A replay has its own set and its own folder
+({{run:folder}}), so parallel runs never mix."""
 from __future__ import annotations
 
 import re
+import secrets
 import threading
+import time
 from contextvars import ContextVar
+from pathlib import Path
+
+from .paths import DATA_DIR
+from .settings import profile_settings
 
 NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,39}")
 REF_RE = re.compile(r"\{\{copied:([a-z][a-z0-9_]{0,39})\}\}")
@@ -13,14 +20,43 @@ _shared: dict[str, str] = {}  # what the agent copied itself, plus the texts of 
 _run: ContextVar[dict[str, str] | None] = ContextVar("chopper_run_clips", default=None)
 _lock = threading.Lock()
 
+FOLDER = "{{run:folder}}"
+_own_folder: ContextVar[Path | None] = ContextVar("chopper_run_folder", default=None)
+_job_folder: list[Path] = []  # the agent's own work outside a replay
 
-def use(clips: dict[str, str] | None):
-    """Make these the current texts on this thread (a replay's own); returns the token for reset()."""
-    return _run.set(clips)
+
+def files_dir() -> Path:
+    return Path(profile_settings().files_dir or DATA_DIR / "files")
+
+
+def new_folder() -> Path:
+    """A folder of its own for one run; made when first used."""
+    return files_dir() / "runs" / f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
+
+
+def folder() -> Path:
+    own = _own_folder.get()
+    if own is None:
+        with _lock:
+            if not _job_folder:
+                _job_folder.append(new_folder())
+            own = _job_folder[0]
+    own.mkdir(parents=True, exist_ok=True)
+    return own
+
+
+def end_job() -> None:
+    _job_folder.clear()
+
+
+def use(clips: dict[str, str] | None, folder: Path | None = None):
+    """Make these the current texts and folder on this thread (a replay's own); returns the token for reset()."""
+    return _run.set(clips), _own_folder.set(folder)
 
 
 def reset(token) -> None:
-    _run.reset(token)
+    _run.reset(token[0])
+    _own_folder.reset(token[1])
 
 
 def _current() -> dict[str, str]:

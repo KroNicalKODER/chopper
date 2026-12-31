@@ -123,6 +123,9 @@ def score(node: Node, keyword: str) -> float:
     else:
         ratio = difflib.SequenceMatcher(None, kw, name).ratio() if name else 0.0
         base = 50 * ratio if ratio >= 0.8 else 0.0
+    if node.words and base <= 30:  # spaces do not count: a highlighted word comes in pieces ("rotor/" "Heli" "-Game")
+        whole, part = "".join(node.words.casefold().split()), "".join(kw.split())
+        base = max(base, 95 if whole == part else 78 if whole.startswith(part) else 60 if part in whole else 0)
     if not base:
         return 0.0
     bonus = (5 if node.actions else 0) + (3 if not node.offscreen else 0)
@@ -138,8 +141,20 @@ def _public(graph: Graph, ref: str, s: int | None = None, whole: bool = False) -
     out: dict[str, Any] = {"ref": ref, "path": path_of(graph, ref), "actions": node.actions}
     if s is not None:
         out["score"] = s
+        if node.words:
+            out["text"] = node.words
     if node.offscreen:
         out["offscreen"] = True
+    up = node  # loose words on a web link or button cannot be acted on themselves: say what to press
+    while not node.actions and up.parent and (up := graph.get(up.parent)):
+        if up.role in ("link", "button", "tab", "menuitem"):
+            if "click" in up.actions:
+                out["press"] = up.ref
+            break
+    if not node.actions and "press" not in out:  # a heading around its link: the link is listed without a name of its own
+        inner = [c for c in node.children if c in graph and graph[c].role == "link" and "click" in graph[c].actions]
+        if len(inner) == 1 and not graph[inner[0]].name:
+            out["press"] = inner[0]
     if whole and (nth := nth_of(graph, ref)):
         out["nth"] = nth
     return out

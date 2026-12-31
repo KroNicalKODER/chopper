@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
@@ -23,6 +24,7 @@ class AgentEvent(BaseModel):
     tool: str | None = None
     ok: bool | None = None
     data: dict[str, Any] = {}
+    at: float = 0.0  # when; 0 in logs from before 2026-12-31
 
 
 class AgentAdapter(Protocol):
@@ -56,7 +58,7 @@ class EventLog:
 
     def add(self, kind: str, **fields: Any) -> None:
         with self._lock:
-            event = AgentEvent(n=len(self._events), kind=kind, **fields)
+            event = AgentEvent(n=len(self._events), kind=kind, at=time.time(), **fields)
             self._events.append(event)
             if self._path:
                 with self._path.open("a", encoding="utf-8") as f:

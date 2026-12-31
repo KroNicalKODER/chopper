@@ -25,6 +25,7 @@ from ..core.redaction import get_redactor
 from ..core.redaction.boundary import redact_value
 from ..core.settings import replay_settings
 from ..db.store import ChopStore, StepSpec
+from . import contract
 
 SURFACE = {
     **dict.fromkeys(("start_session", "end_session", "launch_app", "list_windows", "select_item", "screenshot",
@@ -252,9 +253,16 @@ class Recorder:
         if lost := [tool for tool, inputs, _ in kept if tool.startswith("browser_") and isinstance(inputs.get("ref"), str)]:
             raise ValueError(f"{lost[0]} used a ref that a replay could not find again; cancel the recording and do it again with refs "
                              "from find_elements, find_near or get_ui_tree")
+        if problem := contract.broken([(tool, inputs) for tool, inputs, _ in kept]):
+            raise ValueError(f"this cannot be a Chop yet: {problem}. Do that part again, then leave the old step out")
         asked, taken = {}, set(params)
         return [make_step(f"s{i:03d}", tool, ask_for_hidden(portable(redact_value(_params_in(inputs, names))), asked, taken), approved)
                 for i, (tool, inputs, approved) in enumerate(kept, 1)]
+
+    def breaks_contract(self, tool: str, args: dict[str, Any]) -> str | None:
+        """Would this call make the Chop being recorded break the contract between its steps?"""
+        with self._lock:
+            return contract.broken([(t, i) for t, i, _ in self._steps] + [(tool, args)]) if self.active else None
 
     # -- the job log (JOB) --
     def job(self) -> dict[str, Any]:

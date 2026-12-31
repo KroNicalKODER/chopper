@@ -87,6 +87,7 @@ class ChopVersion(Base):
     status: Mapped[str] = mapped_column(Text, default="draft")
     created_by: Mapped[str] = mapped_column(Text)
     created_at: Mapped[str] = mapped_column(Text, default=utc_now)
+    side_by_side: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # 1: proven beside another run (D45)
 
 
 class Step(Base):

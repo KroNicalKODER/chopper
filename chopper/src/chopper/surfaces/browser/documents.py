@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+from ...core.clips import files_dir
 from ...core.errors import ChopperError, Code
 from ...core.paths import DATA_DIR, DOWNLOADS_DIR
 from ...core.privacy import browser_args
@@ -189,10 +190,6 @@ def make_document(name: str, markdown: str, fmt: str = "pdf") -> dict[str, Any]:
             return err(Code.BROWSER, f"rendering the PDF failed: {type(exc).__name__}: {exc}")
     return ok({"file": str(dest), "name": dest.name, "preview": dest.with_suffix(".html").name, "pages_estimate": pages},
               resolved_by="chromium_pdf")
-
-
-def files_dir() -> Path:
-    return Path(profile_settings().files_dir or DATA_DIR / "files")
 
 
 def save_text(name: str, text: str, append: bool = False) -> dict[str, Any]:

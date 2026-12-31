@@ -41,6 +41,9 @@ PAGES = {
     "/search": ("<title>search</title><form role=search method=get action=/results><input type=search name=q "
                 "aria-label='Search the site'></form>"),
     "/find": "<title>find</title><form action=/results><label>Find <input name=q></label><button>Search</button></form>",
+    "/shopfind": "<title>find</title><form action=/results method=GET><input name=q title='Search for products' placeholder='Search for products'><button><svg width=9 height=9></svg></button></form>",
+    "/loosefind": "<title>find</title><input name=search placeholder='What are you looking for ?' onkeydown=\"if(event.key=='Enter')location='/results'\">",
+    "/signup": "<title>signup</title><form action=/results method=GET><input name=email placeholder='Your email'><button>Go</button></form>",
     "/findpost": "<title>find</title><form method=post action=/sent><label>Find <input name=q></label><button>Search</button></form>",
     "/sneaky": ("<title>sneaky</title><form id=f method=post action=/sent><input name=m value=x></form>"
                 "<button type=button onclick='f.submit()'>Next</button>"),
@@ -168,6 +171,20 @@ async def main():
             await call(s, "browser_navigate", url=f"{base}/search")
             out = await call(s, "browser_type", ref=await ref(s, "Search the site", action="type"), text="cats", submit=True)
             check("4 Enter in a search box is not held", out["ok"] and SENT == ["GET /results"])
+            SENT.clear()
+
+            # 4a the search boxes of real shops: plain text boxes; a sign-up form that looks alike is still held
+            got = {}
+            for page, box in (("shopfind", "Search for products"), ("loosefind", "What are you looking for"), ("signup", "Your email"), ("findpost", "Find")):
+                await call(s, "browser_navigate", url=f"{base}/{page}")
+                out = await call(s, "browser_type", ref=await ref(s, box, action="type"), text="cats", submit=True)
+                got[page] = out["ok"]
+                if not out["ok"]:
+                    api("POST", "/api/tasks/decide", {"id": task_id(out), "decision": "reject"})
+            await call(s, "browser_navigate", url=f"{base}/shopfind")
+            got["icon"] = (await call(s, "browser_click", ref=await ref(s, "button")))["ok"]
+            check(f"4a a shop's search box and its icon button are not held, a sign-up and a sending form are ({got}, {SENT})",
+                  got == {"shopfind": True, "loosefind": True, "signup": False, "findpost": False, "icon": True} and SENT == ["GET /results"] * 3)
             SENT.clear()
 
             # 4b a Search button of a form that only looks something up; the same button on a form that sends

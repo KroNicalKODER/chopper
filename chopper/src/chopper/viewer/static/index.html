@@ -90,6 +90,7 @@ input::placeholder,textarea::placeholder{color:var(--fg3)}
 .run .lbl{font-size:11px;color:var(--ink3);text-transform:uppercase;letter-spacing:.06em}
 .run .big{font-weight:700;font-size:14px}
 .run .ai.some{color:#9a3c00}
+.run.job .name{font:600 14px "IBM Plex Sans",sans-serif;text-transform:none;letter-spacing:0}
 .ticks{display:flex;flex-wrap:wrap;gap:2px;padding:0 10px 7px}
 .tick{width:12px;height:5px;border-radius:1px;background:rgba(27,26,22,.18)}
 .tick.passed{background:#2f8a57}.tick.failed{background:#c8402c}.tick.uncertain{background:#d98e04}.tick.skipped{background:rgba(27,26,22,.4)}
@@ -509,7 +510,7 @@ dialog.ask li.win span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-
     <svg class="i"><use href="#i-info"/></svg>Not a sandbox</span>
   <span><b id="nruns" style="font-weight:400">0</b>runs shown</span>
   <span class="sp"></span>
-  <span id="ailabel">AI calls, latest run</span><span style="padding-left:0" id="aicalls">0</span>
+  <span id="aicalls" title="How often an AI was asked, by the agents in this app: chats and background agents. Runs of a Chop use none.">AI calls 0</span>
   <button type="button" id="taskcount">0 tasks</button>
 </footer>
 <div id="offline" role="alert" hidden><span class="spinner" aria-hidden="true"></span>Chopper is not answering. If you closed it, start it again; this page then carries on.</div>
@@ -709,7 +710,7 @@ async function browser(s){
 }
 
 const STATE_TEXT={completed:'completed',failed:'failed',running:'running',waiting:'held for repair',cancelled:'cancelled',created:'created'};
-const GROUPS=[['waiting','Needs you'],['running','Replaying'],['created','Starting'],['done','Landed']];
+const GROUPS=[['waiting','Needs you'],['running','Running'],['created','Starting'],['done','Landed']];
 function secs(a,b){if(!a)return '';const t=((b?Date.parse(b):Date.now())-Date.parse(a))/1000;return t<0?'':t.toFixed(1)+' s';}
 function runCards(r){  // card keys of the screens a run opened (handed-over and kept ones too)
   const s=r.screens;if(!s)return [];
@@ -725,25 +726,43 @@ function link(){
     if(r){c.rl.textContent=r.chop+' · run #'+String(r.run_id).slice(-4);c.rl.title='Show this run on the board';}
   }
 }
+let lastJobs=[];
+function jobs(news){
+  lastJobs=news.jobs;$('aicalls').textContent='AI calls '+news.calls+(news.usd?' · $'+news.usd.toFixed(2):'');runs();
+}
+const iso=t=>t?new Date(t*1000).toISOString():null;
+function jobStrip(j){  // an agent's own work: only here an AI is asked
+  const row=el('div','run job s-'+j.state);row.setAttribute('role','listitem');row.tabIndex=0;row.title=j.title;
+  const from=iso(j.started),to=iso(j.ended),live=j.state==='running';
+  const top=el('div','top'),c1=el('div','c1'),c2=el('div','col'),c3=el('div','col r');
+  c1.append(el('span','name',j.title),el('span','meta',(j.worker?'background agent':'agent')+' · '+(j.state==='waiting'?'waiting for you':STATE_TEXT[j.state]||j.state)+(from?' · '+(live?secs(from):ago(from)):'')));
+  c2.append(el('span','lbl','cost'),el('span','big',j.usd!=null?'$'+j.usd.toFixed(2):live?'…':'–'));
+  c3.append(el('span','lbl',from&&to?secs(from,to):''),el('span','big ai'+(j.calls?' some':''),j.calls==null?'AI':j.calls+' AI'));
+  top.append(c1,c2,c3);row.append(top);
+  const go=()=>{if(j.chat)switchChat(j.chat);else $('nav-agents').click();};
+  row.onclick=go;row.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go();}};
+  return row;
+}
 async function runs(news){
   const data=news?news.runs:lastRuns;
   lastRuns=data;link();
   $('nruns').textContent=data.length;
-  if(data.length){$('aicalls').textContent=data[0].ai_calls;$('ailabel').textContent='AI calls, latest run ('+data[0].chop+')';}
   const active=data.filter(r=>r.state==='running').length;
-  $('boardsub').textContent=data.length?active+' replaying · '+data.filter(r=>r.ai_calls===0&&r.state==='completed').length+' landed with 0 AI':'';
-  $('logo').classList.toggle('spin',active>0);
-  if(same('runs',data,openRun,data.map(runCards),Math.floor(Date.now()/(active?1:60000))))return;
+  const working=lastJobs.filter(j=>j.state==='running').length;
+  $('boardsub').textContent=data.length||working?(working?working+' agent'+(working>1?'s':'')+' working · ':'')+active+' replaying · '+data.filter(r=>r.ai_calls===0&&r.state==='completed').length+' landed with 0 AI':'';
+  $('logo').classList.toggle('spin',active+working>0);
+  if(same('runs',data,lastJobs,openRun,data.map(runCards),Math.floor(Date.now()/(active+working?1:60000))))return;
   const box=$('runs');const keep=box.scrollTop;box.replaceChildren();
-  if(!data.length){box.appendChild(el('p','empty','No runs yet. A replay shows up here as a strip.'));return;}
+  if(!data.length&&!lastJobs.length){box.appendChild(el('p','empty','Nothing yet. What the agent does and every replay shows up here as a strip.'));return;}
   const newest=new Set(), buckets={waiting:[],running:[],created:[],done:[]};
   for(const r of data){
     const latest=!newest.has(r.chop);newest.add(r.chop);
     (buckets[r.state]||buckets.done).push([r,latest]);
   }
   for(const [g,label] of GROUPS){
-    const rows=buckets[g];if(!rows.length)continue;
-    const bay=el('div','bay');bay.append(el('span',null,label),el('span',null,String(rows.length)));box.appendChild(bay);
+    const rows=buckets[g],own=lastJobs.filter(j=>(buckets[j.state]?j.state:'done')===g);if(!rows.length&&!own.length)continue;
+    const bay=el('div','bay');bay.append(el('span',null,label),el('span',null,String(rows.length+own.length)));box.appendChild(bay);
+    for(const j of own) box.appendChild(jobStrip(j));
     for(const [r,latest] of rows) box.appendChild(strip(r,latest));
   }
   box.scrollTop=keep;
@@ -753,7 +772,7 @@ function strip(r,latest){
   const row=el('div','run s-'+r.state+(web?' web':'')+(openRun===r.run_id?' open':''));row.setAttribute('role','listitem');row.tabIndex=0;
   const done=r.steps.filter(s=>s.outcome).length;
   const top=el('div','top'), on=runCards(r);
-  const c1=el('div','c1');c1.append(el('span','name',r.chop),el('span','meta','v'+r.version+' · '+(STATE_TEXT[r.state]||r.state)+' · '+(r.state==='running'?secs(r.started_at):ago(r.started_at))+
+  const c1=el('div','c1');c1.append(el('span','name',r.chop),el('span','meta',(r.agent?'by the agent · ':'')+'v'+r.version+' · '+(STATE_TEXT[r.state]||r.state)+' · '+(r.state==='running'?secs(r.started_at):ago(r.started_at))+
     (on.length?' · '+on.length+' screen'+(on.length>1?'s':''):'')));
   const c2=el('div','col');c2.append(el('span','lbl','step'),el('span','big',done+'/'+r.steps.length));
   const c3=el('div','col r');c3.append(el('span','lbl',r.ended_at?secs(r.started_at,r.ended_at):'#'+String(r.run_id).slice(-4)),
@@ -1393,6 +1412,7 @@ render();
 // Chopper sends what changed down one open connection; the page never asks on a timer
 const TELL={tasks,browser,screens,runs,agents:agentsPanel,teach:teachPanel,chops,terminal,
   chats:s=>{const before=cur;chatTabs(s);if(cur===before&&!chatN)chat();},
+  jobs,
   chat:r=>{if(r.chat!==cur)return;r.from>chatN?chat():chatNews(r);},
   frame:f=>picture(f.key)};
 let lost;

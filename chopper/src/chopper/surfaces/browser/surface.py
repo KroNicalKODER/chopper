@@ -175,6 +175,11 @@ def _plain_main() -> Any | None:
     return None
 
 
+def _controlled_running() -> bool:
+    """Is Chopper's own Chrome running on the profile, whether it answers or not?"""
+    return any("--remote-debugging-port" in c and "--type=" not in c for c in (" ".join(p.info["cmdline"]) for p in _profile_procs()))
+
+
 def plain_chrome_open() -> bool:
     if _PLAIN and _plain_main() is None:
         _PLAIN.clear()  # the user closed it
@@ -275,7 +280,7 @@ def _launch_opts() -> dict[str, Any]:
 def _port_alive() -> str | None:
     try:
         port = (_profile() / "DevToolsActivePort").read_text(encoding="utf-8").split()[0]
-        urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=1).read()
+        urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=browser_settings().answer_timeout_s).read()
         return port
     except (OSError, IndexError, ValueError):
         return None
@@ -290,10 +295,19 @@ def _endpoint() -> str:
     if browser_settings().mode == "chrome":
         profile = _profile()
         profile.mkdir(parents=True, exist_ok=True)
+        deadline = time.monotonic() + browser_settings().start_timeout_s
+        while _controlled_running():  # started by another process a moment ago, too busy to answer, or closing
+            if port := _port_alive():
+                return port
+            if time.monotonic() > deadline:  # its file stays: a second Chrome would only hand over to it and its port would be lost
+                raise ChopperError(Code.BROWSER, "Chopper's Chrome is open but does not answer, the computer may be too busy; "
+                                                 "wait a little and try again, do not close it", profile=str(profile))
+            time.sleep(0.25)
         (profile / "DevToolsActivePort").unlink(missing_ok=True)
         _pdfs_download(profile)
         _launch_chrome(profile)
-        for _ in range(80):
+        deadline = time.monotonic() + browser_settings().start_timeout_s
+        while time.monotonic() < deadline:
             if port := _port_alive():
                 if not browser_settings().headless:  # Chrome's start window stays as the owner's anchor, put away
                     _chrome_call(lambda b: [_set_window(p, "minimized") for c in b.contexts for p in c.pages[:1]])
@@ -405,6 +419,10 @@ class _Window:
         self.apart = False  # a second window on its site, opened for a reason (or by a replay): never reused
         self.filled = False  # something was typed or chosen in the page and not sent yet
         self.typed: tuple[str, str, str] | None = None  # the last text field: its ref, the page's address, its name
+        self.tab = usertasks.current_batch() is not None  # a run of a batch, or a second page on a site: a tab of the put-away window they share
+        self.asking = False  # its last action became a question for the user: the page waits as it is
+        self.stuck: Any = None  # a call that did not end in time and may still be running on its thread
+        self.crashed: Any = None  # the page whose tab crashed
         self.adopt_tid: str | None = None  # the Chopper app taking over a window another process let go
 
     @property
@@ -462,10 +480,20 @@ def _run(name: str, fn: Callable[[_Window], dict[str, Any]], create: bool = Fals
     except ChopperError as exc:
         return err(exc.code, exc.message, exc.details)
 
+    if _stuck(w):  # it would wait behind that call for as long again
+        return err(Code.TIMEOUT, "this window is still busy with a call that did not end; close it with browser_close, or try again later",
+                   {"window": name})
+
     def wrapped():
         with Timer() as t:
             try:
-                result = fn(w)
+                try:
+                    result = fn(w)
+                except Exception as exc:
+                    if "crashed" in str(exc) and w.page is not None and not isinstance(exc, ChopperError):
+                        w.crashed = w.page  # met before its event arrived
+                        _crashed(w)
+                    raise
             except ChopperError as exc:
                 result = err(exc.code, exc.message, exc.details)
             except Exception as exc:
@@ -473,11 +501,17 @@ def _run(name: str, fn: Callable[[_Window], dict[str, Any]], create: bool = Fals
         return stamp(result, duration_ms=t.ms, run_id=w.run_id)
 
     try:
-        return w.exec.submit(wrapped).result(timeout=browser_settings().op_timeout_s)
+        call = w.exec.submit(wrapped)
+        return call.result(timeout=browser_settings().op_timeout_s)
     except FutureTimeout:
+        w.stuck = call
         return err(Code.TIMEOUT, "browser operation timed out", {"timeout_s": browser_settings().op_timeout_s})
     except RuntimeError:  # the window was closed meanwhile
         return err(Code.BROWSER, f"browser window '{name}' was closed")
+
+
+def _stuck(w: _Window) -> bool:
+    return w.stuck is not None and not w.stuck.done()
 
 
 def _set_window(page, state: str) -> str:
@@ -503,14 +537,31 @@ def _target_id(context, page) -> str | None:
 
 
 def _new_os_window(w: _Window):
-    """A separate OS window in the shared browser. Every connection sees every new page: take ours by target id."""
+    """A separate OS window in the shared browser, or for a run of a batch and a second page on a site a tab in the background of one put away. Every
+    connection sees every new page: take ours by target id.
+    shortcut: Chrome puts such a tab into the window it used last (its start window, unless another was up since); it offers no
+    way to name one without bringing it up."""
     cdp = w.browser.new_browser_cdp_session()
     try:
+        if w.tab and _quiet():
+            page = _find_page(w, cdp.send("Target.createTarget", {"url": "about:blank", "background": True})["targetId"])
+            own = w.context.new_cdp_session(page)
+            up = _user_window(own)
+            own.detach()
+            if not up or _reviewed():
+                return page
+            page.close()  # the user is working in that window
+            w.tab = False
         tid = cdp.send("Target.createTarget", {"url": "about:blank", "newWindow": True, "windowState":
                                                "minimized" if browser_settings().start_minimized else "normal"})["targetId"]
     finally:
         cdp.detach()
     return _find_page(w, tid)
+
+
+def _reviewed(but: _Window | None = None) -> bool:
+    """The user has the shared window up for a question about one of its tabs."""
+    return any(x.tab and x.user_control and x is not but for x in list(_WINDOWS.values()))
 
 
 def _find_page(w: _Window, tid: str):
@@ -551,7 +602,7 @@ def _open(w: _Window) -> None:
         w.context = w.browser.new_context(accept_downloads=True)
         w.page = w.context.new_page()
     _watch(w, w.page)
-    if not cfg.headless and cfg.start_minimized and not w.adopt_tid and not w.extension:  # a tab opens in the background
+    if not cfg.headless and cfg.start_minimized and not w.adopt_tid and not w.extension and not w.tab:  # a tab opens in the background
         _set_window(w.page, "minimized")
     _show_live(w)
 
@@ -611,7 +662,7 @@ def _quiet() -> bool:
 
 def _acting(w: _Window, page, target=None) -> None:
     """Before every action: new tabs of the frame it happens in are caught, unless the user has the window up."""
-    w.acted = time.monotonic()
+    w.acted, w.asking = time.monotonic(), False
     if not _quiet() or w.extension or w.user_control or _up(w, page):
         return
     (target or page).evaluate(f"() => {{ window.__chopperActs = Date.now() + {browser_settings().new_tab_wait_s * 1000:.0f} }}")
@@ -624,6 +675,7 @@ def _watch(w: _Window, page) -> None:
     page.set_default_navigation_timeout(cfg.nav_timeout_ms)
     page.on("download", lambda d: _on_download(w, d))
     page.on("popup", lambda p: _new_tab(w, p))
+    page.on("crash", lambda *_: setattr(w, "crashed", page))
     page.on("request", lambda r: (w.loading.add(r), r.method in ("GET", "HEAD") or w.sending.add(r)))
     page.on("requestfinished", lambda r: (w.loading.discard(r), w.sending.discard(r)))
     page.on("requestfailed", lambda r: w.sending.discard(r))
@@ -713,7 +765,7 @@ def _first_tab(w: _Window) -> None:
 
 def _up(w: _Window, page) -> bool:
     cfg = browser_settings()
-    if w.extension or not cfg.persistent or cfg.headless:
+    if w.extension or w.tab or not cfg.persistent or cfg.headless:  # a shared window that is up is so for one of its tabs, see user_control
         return False
     cdp = w.context.new_cdp_session(page)
     try:
@@ -756,7 +808,7 @@ def _backstop(w: _Window, page) -> None:
             w.allow_post_until = 0.0  # one approval lets through its own form send only
             cdp.send("Fetch.continueRequest", {"requestId": rid})
             return
-        if req["method"] == "GET" or trusted or w.user_control or not guard_settings().enabled or _user_window(cdp):
+        if req["method"] == "GET" or trusted or w.user_control or not guard_settings().enabled or not w.tab and _user_window(cdp):
             cdp.send("Fetch.continueRequest", {"requestId": rid})
             return
         cdp.send("Fetch.failRequest", {"requestId": rid, "errorReason": "BlockedByClient"})
@@ -779,8 +831,18 @@ def _in_use(w: _Window) -> None:
         _write_meta(w.key, finished=False)
 
 
+def _crashed(w: _Window) -> None:
+    """A crashed tab stays "open" but answers nothing for good: drop it; browser_navigate then opens a fresh one."""
+    if w.crashed is not None and w.crashed is w.page:
+        w.crashed = None
+        _drop_connection(w)
+        raise ChopperError(Code.BROWSER, f"the page in window '{w.name}' crashed (often the computer is short of memory); what was typed there is "
+                           "gone. Call browser_navigate again", opening=True)
+
+
 def _page(w: _Window):
     _in_use(w)
+    _crashed(w)
     _follow(w)
     if w.page is not None and not w.page.is_closed():
         return w.page
@@ -800,6 +862,7 @@ def _page(w: _Window):
 
 def _require_page(w: _Window):
     _in_use(w)
+    _crashed(w)
     _follow(w)
     if w.page is None or w.page.is_closed():
         raise ChopperError(Code.BROWSER, f"window '{w.name}' has no open page; call browser_navigate first")
@@ -820,6 +883,11 @@ def _own_app(url: str) -> bool:
 
 
 def _drop_connection(w: _Window, keep_page: bool = False) -> None:
+    if w.tab and w.user_control and w.page is not None and not w.page.is_closed():
+        try:
+            _raise(w, "minimized")  # its window has other tabs and stays: put it away again
+        except Exception:
+            pass
     # over CDP, browser.close() only disconnects: a kept page stays open in the shared browser
     for obj, how in (*((p, "close") for p in (*w.before, *w.popups)), (None if keep_page else w.page, "close"), (w.browser, "close"), (w.pw, "stop")):
         try:
@@ -894,7 +962,9 @@ def _live(w: _Window, page) -> None:
         try:
             w.exec.submit(_keep_saving, w).result(timeout=browser_settings().op_timeout_s)
             w.exec.submit(w.context.cookies, "http://127.0.0.1/").result(timeout=browser_settings().op_timeout_s)
-            if fps > 0 and watched():
+            if fps > 0 and watched() and w.tab and w.asking and frame_file(w.key).exists():
+                os.utime(frame_file(w.key))  # one of many waiting for the user: its last picture still holds
+            elif fps > 0 and watched():
                 w.exec.submit(_snap, w).result(timeout=browser_settings().op_timeout_s)
         except RuntimeError:
             return  # window closed or interpreter exit
@@ -994,8 +1064,15 @@ def _checked_locator(w: _Window, page, ref: str, action: str | None, reading: bo
     old = engine.known(w.graph_key, ref)
     if old is None:
         raise ChopperError(Code.BROWSER, "unknown ref; call find_elements first", ref=ref, window=w.name)
+    was = engine.GRAPHS.get(w.graph_key, {})
     graph, _ = engine.build(_source(w, page))
     now = graph.get(ref)
+    if old.role == "searchbox" and (now is None or not engine.same_identity(old, now)):  # its label is an ad that changes every few seconds ("Rain Coats"): the only one in its place is the same
+        there = [[n for n in g.values() if n.role == old.role] for g in (graph, was)]
+        if [len(x) for x in there] == [1, 1] and there[0][0].parent == old.parent:
+            now, seen_ref = there[0][0], ref
+            ref, old = now.ref, now
+            graph[seen_ref] = now  # the caller goes on with the ref it was given
     if now is None or not engine.same_identity(old, now):
         raise ChopperError(Code.BROWSER, "ref is stale: the page changed; call find_elements again",
                            ref=ref, expected_role=old.role)
@@ -1039,6 +1116,18 @@ def _name_downloads(w: _Window, data: dict[str, Any]) -> None:
             data["empty_downloads"] = empty  # the agent must not take these for the files
 
 
+def _seen(page, look: Callable[[], Any]) -> Any:
+    """What a look at the page gives. Some shops load themselves again right after they opened: then look at the new page.
+    Only for looks, never for an action."""
+    for left in (2, 1, 0):
+        try:
+            return look()
+        except Exception as exc:
+            if not left or not any(m in str(exc) for m in ("context was destroyed", "Cannot find context")):
+                raise
+            page.wait_for_load_state("domcontentloaded")
+
+
 def _after(w: _Window, page, before: str, extra: dict[str, Any] | None = None) -> dict[str, Any]:
     if not page.is_closed():
         _settle(w, page)
@@ -1055,9 +1144,9 @@ def _after(w: _Window, page, before: str, extra: dict[str, Any] | None = None) -
     if w.page is not page:
         extra = {**(extra or {}), "new_tab" if page in w.before else "tab_closed": True}
         page = _require_page(w)
-    graph, _ = engine.build(_source(w, page))
+    graph, title = _seen(page, lambda: (engine.build(_source(w, page))[0], page.title()))
     w.site = _site(page.url)
-    data = {"window": w.name, "url": page.url, "title": page.title(), "changed": engine.fingerprint(graph) != before,
+    data = {"window": w.name, "url": page.url, "title": title, "changed": engine.fingerprint(graph) != before,
             **(extra or {})}
     _name_downloads(w, data)
     return ok(data, resolved_by=RESOLVED_BY, evidence_level=EVIDENCE_UNPROVEN)
@@ -1096,6 +1185,8 @@ class BrowserDiscovery:
 # -- tasks for the user (login, captcha, approvals) --------------------------------
 
 def _block_marker(page) -> str | None:
+    if (title := page.title().strip().lower()).startswith(search_settings().block_titles):
+        return title
     seen = " ".join((page.url, page.title(), page.evaluate("() => (document.body?.innerText || '').slice(0, 3000)"))).lower()
     return next((m for m in search_settings().block_markers if m in seen), None)
 
@@ -1105,8 +1196,9 @@ def _raise(w: _Window, state: str) -> dict[str, Any]:
     page = _require_page(w)
     if browser_settings().headless:
         return ok({"window_state": "headless"})
-    got = _set_window(page, state)
+    got = "normal" if w.tab and state != "normal" and _reviewed(but=w) else _set_window(page, state)
     w.user_control = state == "normal"
+    w.asking = w.asking and not w.user_control
     if state != "normal":
         _unmark(w)
     if state == "normal":
@@ -1142,6 +1234,7 @@ def _needs_approval(w: _Window, reason: str, detail: dict[str, Any], loc=None) -
         out["look"], out["mark"] = _close_up(w.page, el), lambda: _run(w.name, lambda w: _mark(w, el))
     except Exception:
         pass  # best effort: the card then has its text only
+    w.asking = True
     return err(Code.APPROVAL, reason, out)
 
 
@@ -1312,6 +1405,8 @@ def _reuse(name: str, url: str, reason: str) -> str:
                 return w.name
         w = _WINDOWS[name] = _Window(name)
         w.site, w.apart = _site(url), bool(reason.strip())
+        if any(x is not w and x.site == w.site and x.open for x in _WINDOWS.values()):
+            w.tab = True  # a second page on a site that is open: a tab, no window of its own
     return name
 
 
@@ -1324,11 +1419,18 @@ def navigate(url: str, window: str = "main", second_window_reason: str = "") -> 
 
     def go(w):
         _first_tab(w)
-        w.filled = False
+        w.filled = w.asking = False
         page = _page(w)
         _keep_saving(w)
         try:
-            page.goto(url, wait_until="commit")
+            try:
+                page.goto(url, wait_until="commit")
+            except Exception as exc:  # the page before went somewhere by itself at that moment and cut this off
+                if not any(m in str(exc) for m in ("ERR_ABORTED", "interrupted by another navigation")) or "Download is starting" in str(exc):
+                    raise
+                page.wait_for_timeout(browser_settings().settle_ms)
+                if not w.downloads:
+                    page.goto(url, wait_until="commit")
         except Exception as exc:
             if "ERR_BLOCKED_BY_CLIENT" in str(exc) and scheme == "http":
                 return err(Code.BROWSER, "Chrome asks before it opens a page without encryption (http). Try the https address; if there is none, "
@@ -1339,20 +1441,29 @@ def navigate(url: str, window: str = "main", second_window_reason: str = "") -> 
             end = time.monotonic() + browser_settings().nav_timeout_ms / 1000
             while not w.downloads and time.monotonic() < end:  # the address was a file: the page before it stays
                 page.wait_for_timeout(50)
-        whole = _loaded(w, page)
-        _settle(w, page, waited=True)
-        graph, _ = engine.build(_source(w, page))
-        data = {"window": w.name, "url": page.url, "title": page.title(), "node_count": len(graph)}
+
+        def look():
+            whole = _loaded(w, page)
+            _settle(w, page, waited=True)
+            end = time.monotonic() + browser_settings().empty_page_ms / 1000
+            while page.evaluate(_EMPTY_JS) and time.monotonic() < end:  # it may fill itself, or load itself again
+                page.wait_for_timeout(100)
+            return whole, engine.build(_source(w, page))[0], page.title(), _block_marker(page)
+        whole, graph, title, marker = _seen(page, look)
+        data = {"window": w.name, "url": page.url, "title": title, "node_count": len(graph)}
         data["browser"] = "extension" if w.extension else "chopper"
         _name_downloads(w, data)
         w.site = _site(page.url)
         if not whole:
             data["still_loading"] = "the page's text is there; some pictures or ads were still loading"
+        if not marker and page.evaluate(_EMPTY_JS):
+            data["empty"] = ("the page opened but shows nothing; often a robot check that did not let this browser through. Look again after a few "
+                             "seconds; if it stays empty, ask the user with request_user_browser or use another site")
         if asked != w.name:
             data["note"] = (f"This site is already open in window '{w.name}', so the page was opened there, in place of the one "
                             f"before, and window '{asked}' was not opened. Go on with window='{w.name}'. If you need both pages "
                             "at the same time, call browser_navigate again with second_window_reason.")
-        if marker := _block_marker(page):
+        if marker:
             data["user_needed"] = marker  # a bot check: ask the user with request_user_browser
         return ok(data, resolved_by="playwright_goto", evidence_level=EVIDENCE_UNPROVEN)
     out = _run(window, go, create=True)
@@ -1360,6 +1471,10 @@ def navigate(url: str, window: str = "main", second_window_reason: str = "") -> 
         close(window, handover=False)
         out = _run(window, go, create=True)
     return out
+
+
+_EMPTY_JS = """() => !document.body || document.body.tagName === 'BODY' && !document.body.innerText.trim()
+  && !document.querySelector('img,svg,canvas,video,iframe,object,embed,input,textarea,select,button')"""
 
 
 # Certain that a click lands on this element: in one piece, enabled, not moving, nothing over it.
@@ -1394,9 +1509,13 @@ def click(ref: str, window: str = "main", guarded: bool = True) -> dict[str, Any
         page = _require_page(w)
         loc, before = _checked_locator(w, page, ref, "click")
         if guarded:
-            node = engine.known(w.graph_key, ref)
-            if reason := guard.browser_click_reason(node.role, node.name, loc.evaluate(guard.ELEMENT_INFO_JS)):
-                return _needs_approval(w, reason, {"action": "click", "element": f'{node.role} "{node.name}"'}, loc)
+            node, info = engine.known(w.graph_key, ref), loc.evaluate(guard.ELEMENT_INFO_JS)
+            link = node  # words inside a link press the link: judged by its name and by their own
+            while link and link.role != "link":
+                link = engine.known(w.graph_key, link.parent) if link.parent else None
+            words = node.name or " ".join(loc.evaluate("e => e.innerText || e.textContent || ''").split())[:200]  # the snapshot leaves out a name its heading already has
+            if reason := guard.browser_click_reason("link" if link else node.role, words, info) or link and guard.browser_click_reason("link", link.name or link.words, info):
+                return _needs_approval(w, reason, {"action": "click", "element": f'{node.role} "{words}"'}, loc)
         else:
             _approved(w)
         opens, url = loc.evaluate(_NEW_TAB_JS), page.url
@@ -1444,9 +1563,14 @@ def type_text(ref: str, text: str, submit: bool, window: str = "main", guarded: 
     def go(w):
         page = _require_page(w)
         loc, before = _checked_locator(w, page, ref, "type")
+        if loc.evaluate("e => !!e.readOnly"):
+            return err(Code.BROWSER, "this field is read-only: browser_click it (many pages then open the real one), then find_elements again", {"ref": ref})
         current = _fill(loc, text)  # rich editors (contenteditable: ChatGPT, Gemini) have no value and rewrite spaces
         w.filled = True
         verified = " ".join(text.split()) in " ".join(current.split())  # compared in-process; never echoed
+        if not verified:  # a page that is still starting puts its own empty field over what was typed
+            page.wait_for_timeout(browser_settings().settle_ms)
+            verified = " ".join(text.split()) in " ".join(_fill(loc, text).split())
         if not verified:
             return err(Code.BROWSER, "typed text did not read back from the element", {"ref": ref},
                        resolved_by=RESOLVED_BY, evidence_level=EVIDENCE_UNPROVEN)
@@ -1560,23 +1684,27 @@ def copy_text(name: str, ref: str = "", where: dict[str, Any] | None = None, cha
             return out
         where = out["data"]
     start = since = time.monotonic()
-    last = None
+    last, before, ticks = None, None, 0
     while True:
         out = _run(window, lambda w: ok(dict(zip(("text", "mark", "still"), _look(w, where)))))
         now = time.monotonic()
         if out["ok"]:
             text, mark = out["data"]["text"], out["data"]["mark"]
             if mark != last:
-                last, since = mark, now
-            elif text and mark != changed_from and max(now - since, out["data"]["still"]) >= cfg.quiet_s:
+                tick = before is not None and _DIGIT.sub("0", before) == _DIGIT.sub("0", text)
+                ticks += tick
+                if not tick or ticks <= cfg.counter_ticks:  # as in wait: a counter that runs on is not waited for
+                    since = now
+                last, before = mark, text
+            if text and mark != changed_from and max(now - since, out["data"]["still"]) >= cfg.quiet_s:
                 clips.put(name, text)
                 return ok({"window": window, "name": name, "where": where, "mark": mark, **redacted_page(text)},
                           resolved_by="page_text", evidence_level=EVIDENCE_UNPROVEN)
         elif not is_open(window) or out["error"]["code"] == Code.POLICY:
             return out
         if now - since >= cfg.copy_idle_s or now - start >= cfg.wait_max_s:
-            return err(Code.TIMEOUT, "no new text showed up where it was copied before" if last else
-                       "the page could not be read", {"window": window, "waited_s": round(now - start)})
+            return err(Code.TIMEOUT, "the page could not be read" if not last else "the text there kept changing"
+                       if now - since < cfg.copy_idle_s else "no new text showed up where it was copied before", {"window": window, "waited_s": round(now - start)})
         time.sleep(cfg.wait_poll_s)
 
 
@@ -1882,10 +2010,10 @@ def _can_hand_over(w: _Window) -> bool:
             and w.open)
 
 
-# something typed that is still on the page: a form filled in and not sent
-_LEFT_JS = """() => [...document.querySelectorAll('input,textarea,[contenteditable=""],[contenteditable="true"]')].some(e =>
+# something typed that is still on the page: a form filled in and not sent. What was looked for stays in a shop's search box: no form.
+_LEFT_JS = "() => { const info = " + guard.ELEMENT_INFO_JS + "; return " + """ [...document.querySelectorAll('input,textarea,[contenteditable=""],[contenteditable="true"]')].some(e =>
   e.getClientRects().length && !e.readOnly && !['hidden','submit','button','reset','checkbox','radio','image','color','range'].includes(e.type)
-  && ((e.isContentEditable ? e.innerText : e.value) || '').trim())"""
+  && ((e.isContentEditable ? e.innerText : e.value) || '').trim() && !info(e).search); }"""
 
 
 def close_done(window: str) -> dict[str, Any]:
@@ -1915,9 +2043,13 @@ def close(window: str = "main", handover: bool | None = None) -> dict[str, Any]:
     if w is None:
         return ok({"closed": [], "window": window})
 
+    stuck, tid = _stuck(w), _read_meta(w.key).get("target_id")
+    if stuck and tid and not w.extension:
+        close_target(tid)  # its thread does not answer: from outside, which usually ends the call as well
+
     def go():
         _follow(w) if w.context else None  # it may be handed over: the tab the user last saw is the one to keep
-        keep = _can_hand_over(w) if handover is None else handover and _can_hand_over(w)
+        keep = not stuck and (_can_hand_over(w) if handover is None else handover and _can_hand_over(w))
         _drop_connection(w, keep_page=keep)
         if keep and w.extension:  # already in the user's Chrome: nothing for the Chopper app to take over
             return ok({"closed": [], "handed_over": [w.name], "note": "the tab stays open in the user's Chrome"})
@@ -1928,7 +2060,7 @@ def close(window: str = "main", handover: bool | None = None) -> dict[str, Any]:
                        "note": "the window stays open in the Chopper app until the user closes it"})
         return ok({"closed": [w.name]})
     try:
-        out = w.exec.submit(go).result(timeout=browser_settings().op_timeout_s)
+        out = w.exec.submit(go).result(timeout=browser_settings().close_stuck_s if stuck else browser_settings().op_timeout_s)
     except Exception as exc:
         out = err(Code.BROWSER, f"closing window '{window}' failed: {exc}")
     w.exec.shutdown(wait=False)

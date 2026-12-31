@@ -130,6 +130,8 @@ async def main():
 
         # a worker whose process dies is started again once and told to go on from its findings; a finished one never is
         from chopper.viewer import workers as pool_file
+        viewer.kill()  # its own pool works in the same folder and would take these too
+        viewer.wait()
 
         class Dying:
             def __init__(self, *a, **k):

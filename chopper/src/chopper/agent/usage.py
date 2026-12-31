@@ -48,7 +48,7 @@ class Usage:
         if self.level >= self.pauses[-1]:
             self.base, self.level, self.cleared = self.spent, 0, 0
         else:
-            self.cleared = max(p for p in self.pauses if p <= self.level)
+            self.cleared = max((p for p in self.pauses if p <= self.level), default=self.cleared)  # none: the budget setting was raised since
 
     @property
     def left(self) -> float | None:

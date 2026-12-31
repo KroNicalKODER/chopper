@@ -25,6 +25,7 @@ from ..core import eventlog
 from ..core.paths import DATA_DIR, LOGS_DIR, RUN_SCREENS_DIR, WATCHED_FILE, ensure_dirs
 import psutil
 
+from ..agent import jobs as agent_jobs
 from ..agent import NEWS, AgentAdapter, catalog, connect, make_adapter, remember_user_text
 from ..db.store import SqliteChopStore
 from ..core.changes import Signal, watch, when_ended
@@ -396,7 +397,6 @@ def _teach(body: dict) -> dict:
     return {"ok": False, "error": {"message": "action must be start, pick, save_text, stop, discard or save"}}
 
 
-_TASK_NOTE = "The user finished these tasks:"  # the page shows this message as Chopper's, not the user's
 
 
 def _chat_list() -> list[dict]:
@@ -404,7 +404,7 @@ def _chat_list() -> list[dict]:
         items = list(_chats.items())
     out = []
     for chat, agent in sorted(items, key=lambda kv: int(kv[0][1:])):
-        first = next((e.text for e in agent.events(0) if e.kind == "user" and not e.text.startswith(_TASK_NOTE)), "")
+        first = next((e.text for e in agent.events(0) if e.kind == "user" and not e.text.startswith(agent_jobs.TASK_NOTE)), "")
         out.append({"id": chat, "busy": agent.busy, "title": first[:40] or "New chat"})
     return out
 
@@ -423,7 +423,7 @@ _held_back = threading.Event()  # a finished task waits for its agent to end its
 
 
 def _agent_news() -> None:
-    HUB.poke("chats", "chat", "agents")
+    HUB.poke("chats", "chat", "agents", "jobs")
     POOL.changed.bump()
     if _held_back.is_set():
         _tasks_changed.bump()
@@ -459,7 +459,7 @@ def _task_notifier() -> None:
                          + (f": {t.result['answer']}" if t.kind == "question" and t.result else "") for t in done]
                 for t in done:
                     usertasks.update(t.id, seen=True)
-                agent.send(_TASK_NOTE + "\n" + "\n".join(lines) + "\nContinue.")
+                agent.send(agent_jobs.TASK_NOTE + "\n" + "\n".join(lines) + "\nContinue.")
         except Exception:
             again = failed = True  # best effort; the agent can also call wait_for_user_tasks
         if not again:
@@ -527,6 +527,25 @@ def _agents_state() -> dict:
         recent = [e.model_dump() for e in ad.events(0)[-settings.AGENT_EVENTS:]] if ad else []
         out.append({**w.model_dump(), "events": recent})
     return {"workers": out, "max_running": agent_settings().max_workers}
+
+
+_WORKER_STATES = {"queued": "created", "waiting_user": "waiting", "done": "completed", "stopped": "cancelled"}
+
+
+def _jobs_state() -> dict:
+    """What agents worked on, newest first, and the AI calls and cost of all of it; Chops replay without either."""
+    with _chats_lock:
+        chats = dict(_chats)
+    live, out = POOL.adapters(), []
+    for chat, ad in chats.items():
+        out += [{**j.model_dump(), "chat": chat} for j in agent_jobs.fold(ad.events(0), ad.busy, ad.asking)]
+    for w in workers.all_workers()[-settings.AGENTS_LIMIT:]:
+        done = agent_jobs.fold(ad.events(0), ad.busy, ad.asking) if (ad := live.get(w.id)) else []
+        out.append({"title": w.title, "state": _WORKER_STATES.get(w.state, w.state), "started": w.created, "ended": done[-1].ended if done else 0,
+                    "calls": sum(j.calls for j in done) if done else None, "tools": sum(j.tools for j in done),
+                    "usd": (w.usage or {}).get("spent") or None, "worker": w.id})
+    out = sorted(out, key=lambda j: j["started"])[::-1]
+    return {"jobs": out[:settings.JOBS_LIMIT], "calls": sum(j["calls"] or 0 for j in out), "usd": round(sum(j["usd"] or 0 for j in out), 4)}
 
 
 def _chats_state() -> dict:
@@ -615,8 +634,8 @@ def _frame_news() -> list[dict]:
     return out
 
 
-_TOPIC = (("tasks/", ("tasks",)), ("agents/", ("agents",)), ("run_screens/", ("runs",)), ("screens/", ("screens",)),
-          ("chats/", ("chats", "chat")), ("terminal_feed", ("terminal",)),
+_TOPIC = (("tasks/", ("tasks",)), ("agents/", ("agents", "jobs")), ("run_screens/", ("runs",)), ("screens/", ("screens",)),
+          ("chats/", ("chats", "chat", "jobs")), ("terminal_feed", ("terminal",)),
           ("changed_db", ("runs", "chops")), ("changed_desktops", ("screens",)))
 
 
@@ -644,7 +663,7 @@ def _data_changed(name: str | None) -> None:
 
 
 HUB = Hub({"tasks": _tasks_state, "browser": _browser_state, "screens": _screens_state, "chats": _chats_state,
-           "runs": _runs_state, "agents": _agents_state, "teach": teach.status, "chops": _chops_state,
+           "runs": _runs_state, "jobs": _jobs_state, "agents": _agents_state, "teach": teach.status, "chops": _chops_state,
            "terminal": lambda: {"events": eventlog.tail(120)}}, {"chat": _chat_news, "frame": _frame_news}, _gone_quiet)
 NEWS.call, teach.CHANGED.call = _agent_news, lambda: HUB.poke("teach")
 
@@ -689,7 +708,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self._post()
         finally:  # show the user's own change at once
-            HUB.poke("tasks", "browser", "chats", "chat", "teach", "chops", "agents", "screens")
+            HUB.poke("tasks", "browser", "chats", "chat", "teach", "chops", "agents", "jobs", "screens")
 
     def _post(self) -> None:
         # The chat drives the desktop: refuse cross-site posts (a page cannot add X-Chopper without a CORS preflight,
@@ -1070,6 +1089,8 @@ _FONT_RE = re.compile(r"[a-z0-9-]+\.woff2")
 
 
 class _Server(ThreadingHTTPServer):
+    request_queue_size = 128  # the standard 5 refuses a page or an agent while the computer is busy
+
     def server_bind(self) -> None:
         """Without the standard one's look-up of this computer's name: on a Mac it can take half a minute, and the page waits."""
         socketserver.TCPServer.server_bind(self)

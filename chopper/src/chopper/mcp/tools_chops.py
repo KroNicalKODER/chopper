@@ -7,12 +7,13 @@ import threading
 import uuid
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import inspect
 from typing import Any, Callable
 
 from pydantic import BaseModel
 
-from ..core import usertasks
+from ..core import clips, usertasks
 from ..core.errors import ChopperError, Code
 from ..core.redaction import get_redactor
 from ..core.redaction.boundary import redact_result
@@ -22,7 +23,7 @@ from ..db.store import SqliteChopStore
 from ..surfaces.browser import surface
 from ..surfaces.browser.surface import close_done, page_state
 from ..surfaces.desktop import sessions
-from ..trajectory import cards, offer
+from ..trajectory import cards, contract, offer
 from ..trajectory import repair as repairs
 from ..trajectory import replay as replayer
 from ..trajectory.record import JOB, RECORDER, observe
@@ -36,24 +37,49 @@ class ReplayItem(BaseModel):
     params: dict[str, str] | None = None
 
 
-def run_many(runs: list[ReplayItem], stopped: Callable[[], bool] = lambda: False) -> list[dict[str, Any]]:
-    """Every run's result in order, at most max_parallel at once. stopped: runs that have not begun do not begin."""
+def run_many(runs: list[ReplayItem], stopped: Callable[[], bool] = lambda: False, agent: str | None = None) -> list[dict[str, Any]]:
+    """Every run's result in order, at most max_parallel working at once; those that wait for the user let the next begin.
+    stopped: runs that have not begun do not begin. agent: who started them; None = a person."""
+    cfg = replay_settings()
+    places = threading.Semaphore(cfg.max_parallel)
     batch = f"batch_{uuid.uuid4().hex[:8]}"  # approvals of these runs show as one group
 
     def one(r: ReplayItem) -> dict[str, Any]:
-        if stopped():
-            return err(Code.REPLAY, "stopped before it began")
-        usertasks.set_batch(batch)
-        try:
-            return replayer.replay(r.slug, _store(), TOOLS, params=r.params)
-        finally:
-            usertasks.set_batch(None)
-    with ThreadPoolExecutor(max_workers=min(len(runs), replay_settings().max_parallel), thread_name_prefix="chopper-replay") as pool:
+        with _turn(r.slug), replayer.place(places):  # in this order: one that waits for its turn takes no place
+            if stopped():
+                return err(Code.REPLAY, "stopped before it began")
+            usertasks.set_batch(batch)
+            try:
+                return replayer.replay(r.slug, _store(), TOOLS, params=r.params, agent=agent)
+            finally:
+                usertasks.set_batch(None)
+    with ThreadPoolExecutor(max_workers=min(len(runs), max(cfg.max_parallel, cfg.max_waiting)), thread_name_prefix="chopper-replay") as pool:
         results = list(pool.map(one, runs))
     return [{"slug": r.slug, "ok": res["ok"], "run_id": res.get("run_id") or (res.get("data") or {}).get("run_id")
              or ((res.get("error") or {}).get("details") or {}).get("run_id"),
              "state": (res.get("data") or {}).get("state"), "copied": (res.get("data") or {}).get("copied"), "error": res.get("error")}
             for r, res in zip(runs, results)]
+
+
+_TURNS: dict[str, threading.Lock] = {}
+
+
+@contextmanager
+def _turn(slug: str):
+    """A Chop that is not proven beside other runs of itself runs alone. shortcut: within this process only."""
+    if not _alone(slug):
+        yield
+        return
+    with _TURNS.setdefault(slug, threading.Lock()):
+        if _alone(slug):  # the runs before this one may have proven it
+            yield
+            return
+    yield
+
+
+def _alone(slug: str) -> str | None:
+    view = _store().latest_verified(slug)
+    return contract.one_at_a_time(view) if view else None
 
 
 class Recording:
@@ -195,6 +221,7 @@ def register(server) -> None:
         screens = [f"desktop:{d}" for d in sessions.HANDED] + [f"browser:{k}" for k in surface.finish_job()]
         sessions.HANDED.clear()
         JOB.forget()
+        clips.end_job()
         if screens:
             for t in usertasks.open_tasks():  # still not answered for the last job: one question for both
                 if t.kind == "close_windows" and t.pid == os.getpid():
@@ -224,7 +251,8 @@ def register(server) -> None:
     def replay(slug: str, params: dict[str, str] | None = None, window: str | None = None) -> dict[str, Any]:
         if RECORDER.active:
             return err(Code.POLICY, "stop or cancel the recording before replaying")
-        return replayer.replay(slug, _store(), TOOLS, params=params, window=window)
+        with _turn(slug):
+            return replayer.replay(slug, _store(), TOOLS, params=params, window=window, agent=agent_settings().id)
 
     @server.tool(
         name="replay_many",
@@ -242,8 +270,9 @@ def register(server) -> None:
         if not runs:
             return err(Code.POLICY, "runs must list at least one {slug, params}")
         started = time.perf_counter()
-        out = run_many(runs)
-        return ok({"runs": out, "all_ok": all(r["ok"] for r in out),
+        out = run_many(runs, agent=agent_settings().id)
+        alone = {s: why for s in {r.slug for r in runs} if (why := _alone(s))}
+        return ok({"runs": out, "all_ok": all(r["ok"] for r in out), **({"one_at_a_time": alone} if alone else {}),
                    "wall_s": round(time.perf_counter() - started, 2)})
 
     @server.tool(

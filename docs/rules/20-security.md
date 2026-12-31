@@ -80,3 +80,6 @@
 - Questions with a picture (2026-12-30): an approve card shows the part of the page with the button, framed; the picture is for the user only, kept in `logs/tasks/` until the answer and then deleted. Hidden forms of the ad trackers in
   `CHOPPER_GUARD_TRACKER_SENDS` are always blocked and never asked about. Choosing a colour or size (radio, tab) and following a long product link no longer ask; what they send by themselves the network backstop holds. Findings of
   background agents hold real names (never secrets or vault values) in `logs/agents/` and are deleted after `CHOPPER_AGENT_WORKER_KEEP_DAYS`. Not covered: a purchase by script behind such a link or choice.
+
+- Tabs of a batch share one window (2026-12-30, B27): while the user has it up to review one tab, only that tab counts as theirs; a form another tab's page sends by itself is still held. So a form the user sends by hand in a batch's tab
+  they did not open with Review asks first. Not covered: an agent's own window that Chrome used last can hold a batch's tabs, and counts as the user's while it is up.

@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 from ..core import guard
 from ..core.redaction import get_redactor
 from ..db.store import StepSpec, VersionView
+from . import contract
 from .record import param_names
 
 _NAME = re.compile(r'"(.*)"$')
@@ -36,5 +37,6 @@ def card(view: VersionView, title: str, directions: str | None) -> dict[str, Any
             "saves_file": any(s.action == "save_text" for s in view.steps),
             "starts_at": urlparse(first).hostname if isinstance(first, str) else None,
             "can_use_window": len(browser_windows(view.steps)) == 1,
+            **({"one_at_a_time": why} if (why := contract.one_at_a_time(view)) else {}),
             "may_send": any(may_send(s) for s in view.steps),
             "surfaces": sorted({s.surface for s in view.steps}), "steps": len(view.steps)}

@@ -62,14 +62,18 @@ class BrowserSettings(BaseSettings):
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/opt/google/chrome/chrome")
     chrome_profile_dir: str = ""  # "" = data/chrome_profile (never the user's everyday Chrome profile)
     profile_dir: str = ""  # "" = data/browser_profile
+    answer_timeout_s: float = 15.0  # how long the running browser may take to answer on a busy computer before it counts as gone
+    start_timeout_s: float = 60.0  # how long a browser that was just started may take to answer
     plain_start_s: float = 15.0  # how long the uncontrolled sign-in Chrome may take to start
     owner_pump_s: float = 0.5  # how often the shared browser's owner reads its connection's events
     action_timeout_ms: int = 15000
     nav_timeout_ms: int = 30000
     op_timeout_s: float = 90.0
+    close_stuck_s: float = 5.0  # closing a window whose last call never ended waits this long for its thread
     wait_until: Literal["load", "domcontentloaded", "networkidle", "commit"] = "load"
     slow_parts_ms: int = 15000  # once a page's content is there, its images and ads get at most this long
     load_look_ms: int = 1000  # while a page loads, its live picture is drawn this often
+    empty_page_ms: int = 4000  # a page that opened with nothing on it gets this long to show something
     settle_ms: int = 500  # after an action the page gets at most this long to settle ...
     quiet_ms: int = 150  # ... and less when nothing changed for this long and nothing is loading
     look_margin_px: int = 120  # how much of the page around a button the question's picture shows (half of it above and below)
@@ -127,6 +131,7 @@ class SearchSettings(BaseSettings):
     block_markers: tuple[str, ...] = ("captcha", "unusual traffic", "/sorry/", "not a robot", "are you a robot",
                                       "verify you are human", "consent.google", "bots use duckduckgo", "anomaly",
                                       "automated queries", "403 - forbidden", "if this persists")
+    block_titles: tuple[str, ...] = ("just a moment", "access denied", "attention required")  # how the title of a refusal begins
     max_results: int = 8
     result_wait_ms: int = 5000  # wait for the result list (engines redirect once, e.g. Bing's rdr=1)
     wikipedia_lang: str = "en"
@@ -189,7 +194,7 @@ class AgentSettings(BaseSettings):
     adapter: str = "agent-cli"  # the AI a chat starts with: "agent-cli", "stub" or an id in agent/catalog.py
     commands: dict[str, str] = {}  # AI id -> its program, for one that is not on PATH
     own_tool_grace_s: float = 2.0  # an AI's own tool that says it runs: this long to turn out refused, then the AI is stopped
-    start_timeout_s: float = 120.0  # an AI's start and the opening of its conversation (the first one can be slow)
+    start_timeout_s: float = 180.0  # an AI's start, with Chopper's tools, and the opening of its conversation (129 s seen on a busy PC)
     sign_in_timeout_s: float = 600.0  # the user signs in to an AI in the browser
     stop_wait_s: float = 20.0  # an AI's process gets this long to end by itself
     cli_name: str = "Claude Code"  # how the default agent CLI is called in the chat's list of AIs
@@ -225,6 +230,7 @@ class ReplaySettings(BaseSettings):
 
     element_wait_s: float = 10.0  # a page gets this long to show a recorded element
     max_parallel: int = 4  # replay_many runs at most this many Chops at once
+    max_waiting: int = 20  # browser runs of a batch that wait for the user do not count above; at most this many are open in all
     form_max_rows: int = 50  # rows of one start of the app's Run form
     directions_max_chars: int = 2000  # the user's directions for one Chop
     job_max_steps: int = 300  # a longer job cannot be offered as a Chop when it ends

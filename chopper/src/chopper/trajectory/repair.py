@@ -17,6 +17,7 @@ from ..core.redaction.boundary import redact_value
 from ..core.result import err, ok
 from ..db.store import ChopStore, StepSpec
 from ..surfaces.terminal import policy
+from . import contract
 from . import replay as replayer
 from .record import IDEMPOTENT, SURFACE, make_step
 
@@ -131,6 +132,8 @@ def patch(steps: list[StepSpec], changes: list[StepChange]) -> tuple[list[StepSp
             next_key += 1
     if not out:
         reasons.append("the patched version has no steps")
+    if (problem := contract.broken(contract.of(out))) and not contract.broken(contract.of(steps)):
+        reasons.append(problem)
     if reasons:
         raise Rejected(reasons)
     return out, side_effects

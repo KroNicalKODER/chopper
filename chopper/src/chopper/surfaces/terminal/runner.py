@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import itertools
+import json
 import os
 import subprocess
 import threading
 from typing import Any
 
 from ...core.errors import ChopperError, Code
-from ...core import eventlog
+from ...core import clips, eventlog
 from ...core.osys import kill_tree
 from ...core.redaction import get_redactor
 from ...core.result import err, ok
@@ -49,13 +50,19 @@ def run_command(
     cwd: str | None = None,
     timeout: float = DEFAULT_TIMEOUT,
     approved: bool = False,
+    data: dict[str, str] | None = None,
+    keep_as: str = "",
 ) -> dict[str, Any]:
+    """data: texts for the program, one JSON object on its stdin. keep_as: what it printed becomes {{copied:<keep_as>}}."""
+    if keep_as and not clips.NAME_RE.fullmatch(keep_as):
+        return err(Code.POLICY, "keep_as: lowercase letters, digits and '_', like 'prices'")
     if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
         return err(Code.POLICY, "argv must be a non-empty list of strings")
 
     redactor = get_redactor()
     try:
         argv = redactor.resolve_argv(argv)  # inbound: {{TYPE_n}} -> real value, in-process only
+        given = json.dumps({k: redactor.resolve(v) for k, v in data.items()}) if data else None
     except ChopperError as exc:
         return err(exc.code, exc.message, exc.details)
 
@@ -76,7 +83,8 @@ def run_command(
             cwd=cwd,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.PIPE if given else subprocess.DEVNULL,
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"} if given or keep_as else None,  # a program's text arrives as it wrote it
             shell=False,
             text=True,
             encoding="utf-8",
@@ -85,7 +93,7 @@ def run_command(
         with _lock:
             _running.add(proc)
         try:
-            stdout, stderr = proc.communicate(timeout=timeout)
+            stdout, stderr = proc.communicate(given, timeout=timeout)
         except subprocess.TimeoutExpired:
             kill_tree(proc)
             try:
@@ -106,7 +114,7 @@ def run_command(
                 resolved_by="subprocess_timeout",
             )
 
-        data = {
+        result = {
             "argv": safe_argv,
             "exit_code": proc.returncode,
             "stdout": _trim(stdout),
@@ -114,16 +122,19 @@ def run_command(
             "policy": verdict,
             "cwd": cwd,
         }
-        eventlog.emit("out", id=cid, exit_code=proc.returncode, stdout=data["stdout"],
-                      stderr=data["stderr"])
+        eventlog.emit("out", id=cid, exit_code=proc.returncode, stdout=result["stdout"],
+                      stderr=result["stderr"])
         if proc.returncode != 0:
             return err(
                 Code.POLICY if verdict["requires_approval"] else Code.INTERNAL,
                 f"command exited with code {proc.returncode}",
-                data,
+                result,
                 resolved_by="subprocess_exit_code",
             )
-        return ok(data, resolved_by="subprocess_exit_code")
+        if keep_as:
+            clips.put(keep_as, stdout)
+            result["kept_as"] = keep_as
+        return ok(result, resolved_by="subprocess_exit_code")
     except FileNotFoundError:
         return err(Code.POLICY, f"executable not found: {safe_argv[0]!r}", {"argv": safe_argv})
     except OSError as exc:

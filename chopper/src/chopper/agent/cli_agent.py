@@ -21,6 +21,7 @@ from ..core.osys import NO_WINDOW, WINDOWS, kill_tree
 from ..core.paths import DATA_DIR, LOGS_DIR
 from ..core.settings import agent_settings
 from . import AgentEvent, EventLog, Metered, known_terms_file
+from .jobs import GO_ON
 
 SYSTEM = ("You are the agent hosted inside the Chopper app. The user watches the hidden desktops, the browser, "
           "the runs and the terminal live next to this chat. Act only through Chopper's tools and follow the instructions "
@@ -89,7 +90,9 @@ class CliAgentAdapter(Metered):
             argv += ["--resume", self.session_id]  # the process died: continue the same conversation
         LOGS_DIR.mkdir(parents=True, exist_ok=True)
         log = open(LOGS_DIR / "agent_cli.log", "ab")
-        env = {**os.environ, "CHOPPER_REDACT_KNOWN_TERMS_FILE": str(known_terms_file()),  # its MCP server inherits it
+        wait = f"{cfg.start_timeout_s * 1000:.0f}"  # else the CLI begins after a moment, with or without Chopper's tools
+        env = {"MCP_CONNECTION_NONBLOCKING": "0", "MCP_CONNECT_TIMEOUT_MS": wait, "MCP_TIMEOUT": wait,
+               **os.environ, "CHOPPER_REDACT_KNOWN_TERMS_FILE": str(known_terms_file()),  # its MCP server inherits it
                **self.extra_env}
         proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
                                 creationflags=NO_WINDOW)
@@ -131,7 +134,14 @@ class CliAgentAdapter(Metered):
 
     def _handle(self, msg: dict[str, Any]) -> None:
         kind = msg.get("type")
-        if kind == "system" and msg.get("subtype") == "init":
+        if kind == "system" and msg.get("subtype") == "init" and any(s.get("status") != "connected" for s in msg.get("mcp_servers") or []):
+            self.log.add("error", text="Chopper's tools did not start in time, so the agent was stopped before it did anything. "
+                                       "The computer may be very busy; send your message again.")
+            self.busy = False
+            proc, self._proc = self._proc, None
+            if proc is not None:
+                kill_tree(proc)
+        elif kind == "system" and msg.get("subtype") == "init":
             self.session_id = msg.get("session_id")
             if self._session_file and self.session_id:
                 self._session_file.write_text(self.session_id, encoding="utf-8")
@@ -158,7 +168,7 @@ class CliAgentAdapter(Metered):
                             {"cost_usd": total, "turns": msg.get("num_turns")})
             self.busy = False
             if cut:  # cut in the middle of its work: ask now, not at the next message
-                self.send("Go on where you stopped.")
+                self.send(GO_ON)
 
     def stop(self) -> None:
         """Close stdin so the CLI and its MCP server end their sessions; kill the tree if it hangs."""

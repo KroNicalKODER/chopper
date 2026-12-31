@@ -1,6 +1,7 @@
 """A page whose text is there counts as opened when one of its pictures never comes (found on amazon.in, 2026-12-30: a replay stopped).
 
-Local pages, headless: a picture that never comes, a page whose own text never comes, a link to the slow page, a quick page.
+Local pages, headless: a picture that never comes, a page whose own text never comes, a link to the slow page, a quick page, a page that loads
+itself again while Chopper looks at it (amazon.in, 2026-12-31: two of three runs side by side stopped at their first step).
 Run: .\\.venv\\Scripts\\python.exe probes\\verify_slow_page.py   (cwd = chopper/)
 """
 import http.server
@@ -63,6 +64,18 @@ try:
     ref = surface.BrowserDiscovery().find_elements(surface.BrowserTarget(surface="browser"), ["To the offer"], 1)["data"]["results"][0]["matches"][0]["ref"]
     click, took = timed(surface.click, ref)
     check("4 a click that leads there comes back too", click["ok"] and click["data"]["url"].endswith("/slow") and took < 7, took)
+    look, times = surface._block_marker, []
+
+    def reloaded(page):  # the page loads itself again exactly while Chopper looks at it
+        times.append(1)
+        if len(times) <= 2:
+            page.evaluate("() => { location.reload(); return new Promise(() => {}); }")
+        return look(page)
+    surface._block_marker = reloaded
+    again, took = timed(surface.navigate, f"{base}/quick")
+    surface._block_marker = look
+    check("5 a page that loads itself again while it is looked at is looked at again", again["ok"] and len(times) == 3,
+          (took, (again["error"] or {}).get("message", "")[:90]))
 finally:
     GO.set()
     surface.shutdown()

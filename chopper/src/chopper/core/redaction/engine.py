@@ -177,6 +177,8 @@ class Redactor:
                     raise ChopperError(Code.POLICY, "vault key(s) not in the vault; the user adds them in Mission "
                                                     "Control's Vault view", keys=missing)
                 text = REF_RE.sub(lambda m: self.vault.get(m.group(1)), text)
+        if clips.FOLDER in text:
+            text = text.replace(clips.FOLDER, str(clips.folder()))
         if absent := clips.missing(text):
             raise ChopperError(Code.POLICY, "nothing was copied under this name yet; browser_copy_text first", names=absent)
         return clips.fill(text)  # last: a page's own text must never be looked up as a vault key
@@ -196,7 +198,8 @@ class Redactor:
 
     def resolve_argv(self, argv: list[str]) -> list[str]:
         if any(clips.REF_RE.search(part) for part in argv):
-            raise ChopperError(Code.POLICY, "copied text cannot go into a command: a web page wrote it")
+            raise ChopperError(Code.POLICY, "copied text cannot go into a command: a web page wrote it. Give it to the program as "
+                                            "data={\"name\": \"{{copied:<name>}}\"} (JSON on its stdin)")
         return [self.resolve(part) for part in argv]
 
 

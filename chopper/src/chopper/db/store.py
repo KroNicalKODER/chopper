@@ -37,6 +37,7 @@ class VersionView:
     status: str
     steps: list[StepSpec] = field(default_factory=list)
     step_ids: list[str] = field(default_factory=list)
+    side_by_side: bool = False  # its commands were proven to give the same results beside another run
 
 
 def _python_alive(pid: int) -> bool:
@@ -52,6 +53,7 @@ class ChopStore(Protocol):
     def add_version(self, chop_id: str, steps: list[StepSpec], created_by: str,
                     parent_id: str | None = None) -> str: ...
     def set_version_status(self, version_id: str, status: str) -> None: ...
+    def set_side_by_side(self, version_id: str) -> None: ...
     def latest_verified(self, slug: str) -> VersionView | None: ...
     def version(self, version_id: str) -> VersionView: ...
     def failure(self, run_id: str) -> dict[str, Any] | None: ...
@@ -120,6 +122,10 @@ class SqliteChopStore:
         with self._session.begin() as s:
             s.get_one(ChopVersion, version_id).status = status
 
+    def set_side_by_side(self, version_id: str) -> None:
+        with self._session.begin() as s:
+            s.get_one(ChopVersion, version_id).side_by_side = 1
+
     def latest_verified(self, slug: str) -> VersionView | None:
         with self._session() as s:
             ver = s.scalar(
@@ -136,7 +142,7 @@ class SqliteChopStore:
         rows = s.scalars(select(Step).where(Step.chop_version_id == ver.id).order_by(Step.ordinal)).all()
         specs = [StepSpec(r.step_key, r.surface, r.action, r.target, r.inputs, r.idempotent,
                           r.preconditions, r.postconditions) for r in rows]
-        return VersionView(ver.chop_id, ver.id, ver.version, ver.status, specs, [r.id for r in rows])
+        return VersionView(ver.chop_id, ver.id, ver.version, ver.status, specs, [r.id for r in rows], bool(ver.side_by_side))
 
     def failure(self, run_id: str) -> dict[str, Any] | None:
         """The failed step of a run, with its version and Chop, or None if no step failed."""

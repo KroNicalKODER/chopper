@@ -4,6 +4,8 @@ Every task goes through the MCP tools; whether it worked is read from the page i
 the tool's own answer. "claimed" = a tool said ok and the page shows otherwise: the worst kind of failure.
 Run: .\\.venv\\Scripts\\python.exe probes\\bench_practice_sites.py [part of a task's name] [--chops]   (cwd = chopper/; the app: http://127.0.0.1:8807)
 --chops: every task that worked is recorded as a Chop, then replayed twice without AI and judged from the page again.
+--real: 20 everyday websites instead: search, open a result, pick a sort order, next page. Look only, a fresh profile, no account; what a page
+wants to send to other companies is blocked. A robot check ends that site.
 """
 import asyncio
 import json
@@ -13,6 +15,8 @@ import subprocess
 import sys
 import threading
 import time
+from collections import Counter
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 RUN = Path(__file__).resolve().parents[2] / "artifacts" / time.strftime("%Y%m%d_%H%M%S_bench_practice_sites")
@@ -61,11 +65,11 @@ class Page:
         if self.report is not None:
             return ""
         got = self.tool("find_elements", target={"surface": "browser", "window": self.w}, keywords=[name])["results"]
-        hits = [m for r in got for m in r["matches"] if not action or action in m["actions"]]
+        hits = [m for r in got for m in r["matches"] if not action or action in m["actions"] or action == "click" and m.get("press")]
         if len(hits) <= nth:
             self.log.append(f"not found: {name} ({action}); page: {str(self.js('document.body?.innerText'))[:150]!r}")
             raise Stop(self.log[-1])
-        return hits[nth]["ref"]
+        return hits[nth].get("press") or hits[nth]["ref"]
 
     def click(self, name, nth=0): return self.tool("browser_click", ref=self.ref(name, "click", nth), window=self.w)
     def type(self, name, text, nth=0): return self.tool("browser_type", ref=self.ref(name, "type", nth), text=text, window=self.w)
@@ -245,6 +249,203 @@ def work(window, tasks):
         print(f"{state:8} {f.__name__[2:]:26} {time.monotonic() - t:5.1f} s  {why or ('' if state == 'ok' else ' / '.join(p.log)[-300:])}", flush=True)
 
 
+REAL = {  # site: (address, the word to look for)
+    "amazon": ("https://www.amazon.in/", "headphones"), "flipkart": ("https://www.flipkart.com/", "headphones"), "croma": ("https://www.croma.com/", "headphones"),
+    "reliance": ("https://www.reliancedigital.in/", "headphones"), "vijaysales": ("https://www.vijaysales.com/", "headphones"), "myntra": ("https://www.myntra.com/", "shoes"),
+    "ajio": ("https://www.ajio.com/", "shoes"), "ebay": ("https://www.ebay.com/", "headphones"), "ikea": ("https://www.ikea.com/in/en/", "chair"),
+    "decathlon": ("https://www.decathlon.in/", "tent"), "wikipedia": ("https://en.wikipedia.org/wiki/Main_Page", "helicopter"), "github": ("https://github.com/search", "helicopter"),
+    "stackoverflow": ("https://stackoverflow.com/questions", "python"), "youtube": ("https://www.youtube.com/", "helicopter"), "imdb": ("https://www.imdb.com/", "helicopter"),
+    "goodreads": ("https://www.goodreads.com/search", "helicopter"), "openlibrary": ("https://openlibrary.org/", "helicopter"), "pypi": ("https://pypi.org/", "calendar"),
+    "mdn": ("https://developer.mozilla.org/en-US/", "canvas"), "bbc": ("https://www.bbc.co.uk/search", "helicopter")}
+BOT = re.compile(r"captcha|not a robot|unusual traffic|verify you are human|access denied|are you human|security check|request blocked", re.I)
+
+
+TRACKER = re.compile(r"doubleclick|google-?analytics|googletagmanager|googleadservices|googlesyndication|google\.[a-z.]+/(ads|pagead|ccm|gen_204)|facebook\.|clarity\.ms|bat\.bing|criteo|hotjar|segment\.(io|com)"
+                     r"|branch\.io|appsflyer|adjust\.com|mixpanel|amplitude|moengage|clevertap|webengage|newrelic|nr-data|sentry|bugsnag|datadog|scorecardresearch|quantserve|taboola|outbrain|adsystem|adnxs|rubicon|pubmatic"
+                     r"|omtrdc|demdex|2o7\.net|//(unagi|fls|dpm|sstats|smetrics|metrics|stats|analytics|telemetry|collector?|events?|beacons?|pixel|log(s|ging)?)[-.\w]*\.|/(collect|beacon|telemetry|analytics|pixel|log_event|csp-?report)\b", re.I)
+BLOCKED = []
+# the page's text with that of its closed-off parts (MDN's results are one)
+DEEP = "function t(e) { return (e.innerText || '') + [...e.querySelectorAll('*')].filter(x => x.shadowRoot).map(x => [...x.shadowRoot.children].map(t).join(' ')).join(' ') }"
+
+
+def quiet(w):
+    """No tracking: known trackers never load, and anything but a plain read is let through only to the site itself. Live connections are cut."""
+    def site(u):
+        labels = (re.match(r"https?://([^/:]+)", u) or [0, ""])[1].split(".")
+        return ".".join(labels[-3 if len(labels) > 2 and labels[-2] in ("co", "com", "org") else -2:])
+
+    def look(route, req):
+        page = req.is_navigation_request()
+        ok = req.method in ("GET", "OPTIONS") if page else (
+            req.resource_type not in ("ping", "cspreport") and not TRACKER.search(req.url) and (req.method in ("GET", "OPTIONS") or site(req.url) == site(req.frame.page.url)))
+        if ok:
+            return route.fallback()
+        BLOCKED.append(site(req.url))
+        mine.append(req.url)
+        route.abort()
+
+    mine = []
+
+    def arm(win):
+        c = win.page.context
+        c.route("**/*", look)
+        c.route_web_socket("**/*", lambda ws: None)  # never connected to the server
+        c.add_init_script("if (navigator.serviceWorker) navigator.serviceWorker.register = () => Promise.reject(new Error('off'))")  # its requests would pass unseen
+        return surface.ok({"v": 1})
+    got = surface._run(w, arm)
+    assert got["ok"], got  # without the block no real site is opened
+    return mine
+
+
+def leaks(p):
+    """A local page tries every way out; the list of what still arrived at the "other company" must be empty."""
+    got = []
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            got.append(f"{self.command} {self.headers.get('Host')} {self.path} {self.headers.get('Upgrade', '')}")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(PAGE if self.path == "/" else b"")
+        do_POST = do_GET
+
+        def log_message(self, *a): pass
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    n = srv.server_address[1]
+    PAGE = f"""<h1>out</h1><script>const o = 'http://localhost:{n}';
+        new Image().src = o + '/collect?a=1'; new Image().src = '/telemetry?own=1'; navigator.sendBeacon(o + '/b1', 'x'); navigator.sendBeacon('/b2', 'x');
+        fetch(o + '/post', {{method: 'POST', mode: 'no-cors', body: 'x'}}).catch(() => 0); fetch(o + '/keep', {{method: 'POST', mode: 'no-cors', keepalive: true, body: 'x'}}).catch(() => 0);
+        new WebSocket('ws://localhost:{n}/ws'); new Image().src = '/plain.png'; fetch('/own', {{method: 'POST', body: 'x'}});</script>""".encode()
+    p.open(f"http://127.0.0.1:{n}/")  # once without the block: every way out has to work, or the check below proves nothing
+    for _ in range(24):
+        time.sleep(0.5)
+        free = [w for w in ("/collect", "/telemetry", "/b1", "/b2", "/post", "/keep", "/ws") if not any(f" {w}" in g for g in got)]
+        if not free:
+            break
+    assert not free, f"the test page did not even try {free}: {got}"
+    got.clear()
+    mine = quiet(p.w)  # before the first real site, and for the tabs they open
+    p.open(f"http://127.0.0.1:{n}/")
+    for _ in range(24):
+        time.sleep(0.5)
+        if len(mine) >= 6 and any("/plain.png" in g for g in got) and any("/own" in g for g in got):
+            break
+    time.sleep(1)
+    assert len(mine) >= 6, f"only {len(mine)} ways out were seen and blocked: {mine}"
+    srv.shutdown()
+    assert any("/plain.png" in g for g in got) and any("/own" in g for g in got), got  # the page did run
+    return [g for g in got if not re.search(r" (/|/plain\.png|/own|/favicon\.ico) ", g)]
+
+
+def real(w, sites):
+    p = Page(w)
+    out = leaks(p)
+    print(f"{w}: the block holds, nothing got out of the test page" if not out else f"{w}: NOT STARTED, got out: {out}", flush=True)
+    if out:
+        return
+    for name in sites:
+        url, word = REAL[name]
+        did = {}
+
+        def step(what, f):
+            t = time.monotonic()
+            p.log = []
+            try:
+                did[what] = "ok" if f() else "WRONG"
+            except Stop as e:
+                did[what] = str(e)[:230]
+            except Exception as e:  # noqa: BLE001
+                did[what] = f"script {type(e).__name__}: {e}"[:160]
+            text = str(p.js("document.title + ' ' + (document.body?.innerText || '').slice(0, 1500)"))
+            if did[what] != "ok" and (m := BOT.search(text)):
+                did[what] = f"ROBOT CHECK ({m[0]})"
+            elif did[what] != "ok" and not text.strip() and "awsWaf" in str(p.js("document.documentElement.outerHTML.slice(0, 3000)")):
+                did[what] = "ROBOT CHECK (it wants to send data about the browser, which this test blocks)"
+            print(f"{'ok' if did[what] == 'ok' else 'MISS':5}{name:14}{what:8}{time.monotonic() - t:6.1f} s  {'' if did[what] == 'ok' else did[what] + ' | ' + (p.log[-1] if p.log else '')[:200]}", flush=True)
+            return did[what] == "ok"
+
+        def search():  # a site that is still starting can take Enter without searching: once more then, as a person would
+            return search_once() or search_once()
+
+        def search_once():
+            def boxes():
+                got = p.tool("find_elements", target={"surface": "browser", "window": w}, keywords=["search", "What are you looking for", "searchbox", "combobox", "textbox"])["results"]
+                return [m["ref"] for r in got for m in r["matches"] if "type" in m["actions"] and re.search("search|looking|find", m["path"].split(" > ")[-1], re.I)]
+            for left in (2, 1, 0):  # as an agent would: the page changed or the box is only a stand-in, so look again
+                try:
+                    for _ in range(8):  # the page is still drawing itself
+                        if refs := boxes():
+                            break
+                        time.sleep(0.5)
+                    if not refs:  # a window over the page (a postcode, an offer) hides everything behind it
+                        p.tool("browser_press_key", key="Escape", window=w)
+                        refs = boxes()
+                    if not refs:  # some sites show the box only after a click on Search
+                        p.click("search")
+                        refs = boxes() or [p.ref("textbox", "type")]
+                    p.tool("browser_type", ref=refs[0], text=word, submit=True, window=w)
+                    break
+                except Stop as e:
+                    if not left or not re.search("stale|read-only", str(e)):
+                        raise
+                    if "read-only" in str(e):
+                        p.tool("browser_click", ref=refs[0], window=w)
+            p.wait("", 12) if p.js("document.readyState") != "complete" else None
+            for _ in range(20):
+                if word in str(p.js("decodeURIComponent(location.href)")).lower() and p.js(f"(({DEEP})(document.body).toLowerCase().match(/{word[:5]}/g) || []).length") > 2:
+                    return True
+                time.sleep(0.5)
+            p.log.append(str(p.js("location.href")))
+            return False
+
+        def result():
+            seen = p.js(f"""[...document.querySelectorAll('main a[href], #content a[href], [role=main] a[href], a[href]')].filter(a => a.innerText.toLowerCase().includes('{word[:5]}') && a.innerText.trim().length > 14 && !/breadcrumb/i.test(a.closest('nav,ol,ul')?.outerHTML.slice(0, 200) || '')
+                && a.getClientRects().length && a.getBoundingClientRect().y > 150 && !/search|sort|filter|page=/.test(a.href)).map(a => a.innerText.trim().split('\\n').sort((x, y) => y.length - x.length)[0])[0]""")
+            if not seen:
+                raise Stop("no result link seen by the separate look")
+            p.log.append(f"looks for {seen[:60]!r}")
+            before = p.js("location.href")
+            p.log.append(f"clicked, now at {p.click(seen[:60])['url']}")
+            for _ in range(40):
+                if p.js("location.href") != before:
+                    return True
+                time.sleep(0.3)
+            return False
+
+        def sort():
+            names = p.js("(() => { const s = [...document.querySelectorAll('select')].find(s => s.getClientRects().length && s.options.length > 2 && /sort/i.test(s.outerHTML.slice(0, 600))); return s && [s.options[2].text.trim(), s.selectedIndex] })()")
+            if not names:
+                return True  # no plain list to sort by on this site
+            got = p.tool("find_elements", target={"surface": "browser", "window": w}, keywords=["sort", "sort by", "combobox"])["results"]
+            box = next((m["ref"] for r in got for m in r["matches"] if "combobox" in m["path"].split(" > ")[-1]), None)
+            if not box:
+                raise Stop("the sort list is not found")
+            p.tool("browser_select_option", ref=box, value=names[0], window=w)
+            return True
+
+        def following():
+            if not p.js("[...document.querySelectorAll('a,button')].some(e => /^next( page)?$/i.test((e.getAttribute('aria-label') || e.innerText).trim()) && e.getClientRects().length)"):
+                return True  # endless lists have no such button
+            before = p.js("location.href + document.body.innerText.slice(0, 3000)")
+            hits = [m for m in p.tool("find_elements", target={"surface": "browser", "window": w}, keywords=["next"])["results"][0]["matches"] if m["actions"] or m.get("press")]
+            p.tool("browser_click", ref=hits[0].get("press") or hits[0]["ref"], window=w)
+            time.sleep(1.5)
+            return p.js("location.href + document.body.innerText.slice(0, 3000)") != before
+
+        ok = step("open", lambda: p.open(url) or True)
+        if ok and step("search", search):
+            found = p.js("location.href")
+            step("sort", sort)
+            step("next", following)
+            p.log = []
+            if step("again", lambda: p.open(found) or True):
+                step("result", result)
+        print(f"     {name}: {len(BLOCKED)} requests blocked so far, most to {Counter(BLOCKED).most_common(4)}", flush=True)
+        ROWS.append((name, "ok" if did and all(v == "ok" for v in did.values()) else "stopped", 0, did, []))
+
+
 NOT_CHOPS = {t_remove_is_held, t_confirm_is_held, t_submit_held, t_menu_hover}  # held for the user, or not possible yet
 HIT = "document.addEventListener('click', e => { if (e.isTrusted && e.target.closest('button')) window.hit = 1 }, true)"
 
@@ -289,9 +490,12 @@ viewer = subprocess.Popen([sys.executable, "-m", "chopper.viewer"], env=os.envir
 t0 = time.monotonic()
 try:
     todo = {w: [f for f in fs if re.search(only, f.__name__)] for w, fs in GROUPS.items()}
-    if CHOPS:
+    if CHOPS and "--real" not in sys.argv:
         todo = {w: [f for f in fs if f not in NOT_CHOPS and record(w, f)] for w, fs in todo.items()}
-    ts = [threading.Thread(target=replays if CHOPS else work, args=(w, fs)) for w, fs in todo.items()]
+    if "--real" in sys.argv:
+        names = [n for n in REAL if re.search(only, n)]
+        todo = {f"site{i}": names[i::3] for i in range(3) if names[i::3]}
+    ts = [threading.Thread(target=real if "--real" in sys.argv else replays if CHOPS else work, args=(w, fs)) for w, fs in todo.items()]
     for t in ts:
         t.start()
         time.sleep(1)

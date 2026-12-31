@@ -128,8 +128,9 @@ The Run form (2026-12-30): the Chops view has a **Run** button per Chop with a b
 
 Parallel runs (B6, D24): `replay_many(runs=[{slug, params}])` replays up to `CHOPPER_REPLAY_MAX_PARALLEL` (4) Chops at
 once, each on its own hidden desktop; the same slug may repeat with different params. Cancel and the repair hold are per
-run (`cancel_replay(run_id)`; it also drops a held run). Every run gets its own browser windows (`r<tag>-<name>`), so
-browser Chops run in parallel too. Worker launches are serialized (inheritable pipe handles). Check: `probes/verify_parallel_runs.py`.
+run (`cancel_replay(run_id)`; it also drops a held run). Every run gets its own page (`r<tag>-<name>`), so browser Chops run in
+parallel too: a batch's pages are tabs of one put-away window (B27). A browser run that waits for Approve gives its place to the next one, at most
+`CHOPPER_REPLAY_MAX_WAITING` (20) open at once; a finished run's tab closes, a failed or unsent one stays. Check: `probes/verify_batch_tabs.py`. A Chrome that does not answer at once is waited for (`CHOPPER_BROWSER_ANSWER_TIMEOUT_S`, 15), never replaced: `probes/verify_busy_chrome.py`. What everyday websites do to a browser (empty pages, refusals, read-only and moving search boxes, names inside links, a crashed tab): `probes/verify_shop_traps.py`; 20 real ones, look only: `probes/bench_practice_sites.py --real`. Worker launches are serialized (inheritable pipe handles). Check: `probes/verify_parallel_runs.py`.
 
 Repair (`trajectory/repair.py`, `docs/DB.md` D18): `repair_request(run_id)` returns the failed step,
 candidates, bundle (tree size, `find_near` of the last good element, desktop screenshot) and the steps;
@@ -165,7 +166,7 @@ twice within 1 s stops it for good (`CHOPPER_SCREENS_LIVE_ESC_WINDOW_S`); input 
 resume is ignored (`CHOPPER_SCREENS_LIVE_QUIET_S`). Code: `surfaces/desktop/worker/live_guard.py`
 (`probes/verify_live_screen.py`, needs the user).
 
-`run_command` and `launch_app` share one command policy (`surfaces/terminal/policy.py`).
+`run_command` and `launch_app` share one command policy (`surfaces/terminal/policy.py`). Steps hand things on by name (`trajectory/contract.py`, DB.md D45): `run_command(data=..., keep_as=..., repeatable=...)` and `{{run:folder}}`; a Chop with such a command runs side by side only once Chopper has proven it. Check: `probes/verify_step_contract.py`.
 Flagged commands and installer launches wait for the user's Approve in the Chopper app (an approve task with the
 command, risk and rules; audited as `user_approved`/`user_rejected`, DB.md D31). Installers are detected by name, `.msi`/`.msix`/`.appx` extension,
 version-info strings, or a bounded read-only byte scan for Inno/NSIS/InstallShield/WiX/

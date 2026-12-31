@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "chopper-mcp"  # "chopper" is taken on PyPI; the import name stays chopper
-version = "0.1.3"
+version = "0.1.4"
 description = "Browser, terminal and (on Windows) desktop automation for AI agents over MCP: record once, replay without AI"
 readme = "PYPI.md"
 requires-python = ">=3.11"

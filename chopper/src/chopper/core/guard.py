@@ -35,15 +35,19 @@ def risky_word(name: str | None) -> str | None:
 # -- browser ------------------------------------------------------------------------
 
 # element facts read in the page before acting: is it a submit control, is it a field inside a form, a search box
-ELEMENT_INFO_JS = """e => {
+ELEMENT_INFO_JS = r"""e => {
   const tag = e.tagName.toLowerCase(), type = (e.getAttribute('type') || '').toLowerCase();
   const submit = (tag === 'button' && !!e.form && (type === '' || type === 'submit'))
               || (tag === 'input' && (type === 'submit' || type === 'image'));
-  const search = type === 'search' || e.getAttribute('role') === 'searchbox' || !!e.closest('[role=search]');
   // a form that only asks for a page (GET) and holds no password or longer text; its own button says what it is for
   const f = e.form, by = submit ? e : f && [...f.elements].find(b => b.type === 'submit' || b.type === 'image');
   const get = !!f && (by?.getAttribute('formmethod') || f.getAttribute('method') || 'get').toLowerCase() === 'get'
               && !f.querySelector('input[type=password],input[type=file],textarea');
+  // shops often build it as a plain text box: named q or search, or labelled "Search ...", in no form or in one that only asks for a page
+  const plain = b => b?.tagName === 'INPUT' && ['', 'text'].includes((b.getAttribute('type') || '').toLowerCase())
+                     && (/^(q|query|keywords?|search.*)$/i.test(b.name || b.id) || /^search\b/i.test(b.getAttribute('aria-label') || b.placeholder || b.title));
+  const search = submit ? get && plain([...f.elements].find(b => b.tagName === 'INPUT' && !['hidden', 'submit', 'image'].includes(b.type)))
+                        : type === 'search' || e.getAttribute('role') === 'searchbox' || !!e.closest('[role=search]') || (get || !f) && plain(e);
   const button = get && by ? (by.getAttribute('aria-label') || by.innerText || by.value || '').trim() : '';
   const href = /^https?:/.test(e.closest('a[href]')?.href || '');
   return {tag, type, submit, href, in_form: !!f, search, button};
@@ -64,7 +68,7 @@ def _looks_up(info: dict[str, Any]) -> bool:
 
 
 def browser_click_reason(role: str, name: str, info: dict[str, Any]) -> str | None:
-    if not active() or info.get("submit") and _looks_up(info):
+    if not active() or info.get("submit") and (_looks_up(info) or info.get("search")):
         return None
     if info.get("submit") and role not in _CHOICES:
         return f"clicking {role} '{name}' submits a form"

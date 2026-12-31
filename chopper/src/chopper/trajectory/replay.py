@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import logging
 import os
 import threading
 import time
@@ -19,8 +20,9 @@ from ..core.paths import ARTIFACTS_DIR, RUN_SCREENS_DIR
 from ..core.redaction import get_redactor
 from ..core.result import err, ok
 from ..core import clips, usertasks
-from ..core.settings import guard_settings, repair_settings, replay_settings, tasks_settings
+from ..core.settings import browser_settings, guard_settings, repair_settings, replay_settings, tasks_settings
 from ..db.store import ChopStore
+from . import contract
 from .cards import browser_windows
 from .record import LEAF_NAME, at_home, name_mark, norm, param_names, portable, shown, target_key
 
@@ -31,6 +33,9 @@ _DOUBT_LOCK = threading.Lock()
 
 # steps after which a page may show a new text to copy (browser_type only with submit)
 _ACTS = {"browser_click", "browser_press_key", "browser_check", "browser_select_option"}
+
+
+log = logging.getLogger(__name__)
 
 
 class _Resolve(Exception):
@@ -51,6 +56,8 @@ class _Run:
         self.tools = tools
         self.shared = window  # the caller's own window: used as it is and left open
         self.clips: dict[str, str] = {}
+        self.folder = clips.new_folder()
+        self.ran: dict[str, contract.Ran] = {}  # commands that got data, for the side-by-side test
         self.copied: dict[str, dict[str, Any]] = {}  # the same texts redacted and cut, for the result
         self.marks: dict[str, tuple[Any, str | None]] = {}  # copy step -> its place and what it held before the page was acted on
         self.emptied: dict[str, str] = {}  # field the page emptied after it was typed -> its name
@@ -191,11 +198,37 @@ class _Run:
         return [{"ok": r["ok"], "error": r.get("error")} for r in out]
 
 
-def _await_user(result: dict[str, Any]) -> dict[str, Any]:
-    """A step that needs approval asked the user: wait for the decision; approved = Chopper already did the action."""
+_PLACE = threading.local()
+
+
+@contextmanager
+def place(places: threading.Semaphore):
+    """One of the places a batch has for runs that work at the same time."""
+    with places:
+        _PLACE.held = places
+        try:
+            yield
+        finally:
+            _PLACE.held = None
+
+
+def _await_user(result: dict[str, Any], lend: bool = False) -> dict[str, Any]:
+    """A step that needs approval asked the user: wait for the decision; approved = Chopper already did the action.
+    lend: the run's place goes to the batch's next one meanwhile."""
     task_id = ((result.get("error") or {}).get("details") or {}).get("task_id")
     if not task_id:
         return result
+    places = getattr(_PLACE, "held", None) if lend else None
+    if places is None:
+        return _decided(task_id)
+    places.release()
+    try:
+        return _decided(task_id)
+    finally:
+        places.acquire()
+
+
+def _decided(task_id: str) -> dict[str, Any]:
     deadline = time.monotonic() + guard_settings().approve_timeout_s
     while True:
         seen = usertasks.changed().n
@@ -412,7 +445,7 @@ def _skips(run: _Run, steps: list[Any]) -> set[int]:
 
 
 def _execute(store: ChopStore, run: _Run, *args: Any) -> dict[str, Any]:
-    token = clips.use(run.clips)
+    token = clips.use(run.clips, run.folder)
     try:
         return _steps(store, run, *args)
     finally:
@@ -447,7 +480,7 @@ def _steps(store: ChopStore, run: _Run, run_id: str, slug: str, view: Any, start
                 if mark and where == args.get("where"):
                     args["changed_from"] = mark
             done = "close_done" if spec.action == "browser_close" and usertasks.current_batch() else spec.action
-            result = _await_user(_call(tools, done, args))
+            result = _await_user(_call(tools, done, args), lend=not run.sessions)  # a hidden desktop per waiting run is too much
         except _Resolve as exc:
             args, result, failed_at = None, err(Code.REPLAY, str(exc), exc.details), (exc.target, exc.anchor)
         except ChopperError as exc:
@@ -467,6 +500,11 @@ def _steps(store: ChopStore, run: _Run, run_id: str, slug: str, view: Any, start
                 report[-1]["text"] = result["data"]["text"]
             elif spec.action == "browser_copy_text":
                 run.copied[args["name"]] = {k: result["data"][k] for k in ("text", "chars", "truncated")}
+            elif spec.action == "run_command" and args.get("keep_as"):
+                text, cap = result["data"]["stdout"], browser_settings().read_max_chars
+                run.copied[args["keep_as"]] = {"text": text[:cap], "chars": len(text), "truncated": len(text) > cap}
+                if args.get("data"):
+                    run.ran[spec.step_key] = contract.note(args, run.clips, run.folder)
             elif spec.action == "save_text":
                 report[-1]["file"] = result["data"]["name"]
             elif spec.action in ("web_search", "wikipedia"):
@@ -503,11 +541,15 @@ def _steps(store: ChopStore, run: _Run, run_id: str, slug: str, view: Any, start
         return err(Code.REPLAY, f"step {spec.step_key} ({spec.action}) failed; run stopped safely", details,
                    evidence=evidence + [bundle], run_id=run_id, step_id=spec.step_key)
     store.set_run_state(run_id, "completed")
+    try:
+        contract.finished(store, view, run.ran)
+    except Exception:
+        log.exception("side by side test")  # the run itself is done; the Chop stays one at a time
     if usertasks.current_batch() is None:  # parallel runs would overwrite each other's names
         clips.publish(run.clips)
     return ok({"run_id": run_id, "slug": slug, "version": view.version, "state": "completed",
                "model_calls": 0, "resumed_from": view.steps[start].step_key if start else None,
-               "steps": report, "copied": run.copied, "window": run.shared, "cleanup": run.cleanup(done=True)},
+               "steps": report, "copied": run.copied, "folder": str(run.folder) if run.folder.is_dir() else None, "window": run.shared, "cleanup": run.cleanup(done=True)},
               duration_ms=int((time.perf_counter() - started) * 1000), run_id=run_id)
 
 

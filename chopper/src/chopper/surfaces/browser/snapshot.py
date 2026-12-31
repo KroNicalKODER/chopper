@@ -130,6 +130,24 @@ def _name_fields(nodes: list[Node], unnamed: list[int]) -> None:
             nodes[i].name = text
 
 
+def _inner_words(nodes: list[Node]) -> None:
+    """Page order. A title with a highlighted search word: neither the heading nor its link has a name, only the pieces inside do."""
+    cap = discovery_settings().label_raw_chars
+    for i, n in enumerate(nodes):
+        if n.name or n.role not in ("heading", "link", "button", "option", "tab", "menuitem"):
+            continue
+        parts, covered = [], None  # covered: inside a named element, whose name already says it
+        for m in nodes[i + 1:]:
+            if m.depth <= n.depth or sum(map(len, parts)) > cap:
+                break
+            if covered is not None and m.depth > covered:
+                continue
+            covered = m.depth if m.name else None
+            if m.name and m.role != "img":
+                parts.append(m.name)
+        n.words = " ".join(parts)[:cap]
+
+
 def parse(snapshot: str, title: str = "", viewport_h: int | None = None) -> list[Node]:
     """Returns nodes breadth-first (parents before children)."""
     root = Node(ROOT, None, 0, title, "document", "document")
@@ -137,6 +155,7 @@ def parse(snapshot: str, title: str = "", viewport_h: int | None = None) -> list
     stack: list[tuple[int, Node]] = [(-1, root)]
     counts: dict[str, int] = {}
     pointer: dict[str, bool] = {}
+    linked: dict[str, bool] = {}
     unnamed: list[int] = []
     for line in snapshot.splitlines():
         m = _LINE.match(line)
@@ -169,8 +188,12 @@ def parse(snapshot: str, title: str = "", viewport_h: int | None = None) -> list
         acts = _actions(role, attrs)
         if inside and not acts and "ref" in attrs and (name or text):
             acts = ["click"]
+        in_link = parent.role == "link" and bool(parent.actions) or linked.get(parent.ref, False)
+        if in_link and not acts and "ref" in attrs and (name or text) and "disabled" not in attrs:
+            acts = ["click"]  # a product's name inside its link: often the only words that are found
         node = Node(attrs.get("ref") or f"{parent.ref}.{k}", parent.ref, parent.depth + 1, name or text,
                     role, role, attrs.get("placeholder", ""), rect, offscreen, acts)
+        linked[node.ref] = in_link and role not in _CLICK | _FIELDS
         pointer[node.ref] = role not in _CLICK | _FIELDS and (inside or attrs.get("cursor") == "pointer")
         if role in _TYPE and not name:
             unnamed.append(len(nodes))
@@ -178,6 +201,7 @@ def parse(snapshot: str, title: str = "", viewport_h: int | None = None) -> list
         stack.append((indent, node))
     _name_fields(nodes, unnamed)
     _name_groups(nodes)
+    _inner_words(nodes)
     nodes.sort(key=lambda n: n.depth)  # stable: DFS order within a level -> BFS
     return nodes
 
@@ -237,4 +261,16 @@ if __name__ == "__main__":
 - button "Save" [ref=e3] [cursor=pointer]:
   - generic [ref=e4]: Now""")}
     assert listed["Lisbon, PRT"] == ["click"] and listed["Now"] == []
+    shop = {n.name: n.actions for n in parse("""- link "Acme Derby Shoes Rs. 99" [ref=e1] [cursor=pointer]:
+  - generic [ref=e2]:
+    - heading "Derby Shoes" [level=4] [ref=e3]
+    - button "Wishlist" [disabled] [ref=e4]""")}
+    assert shop["Derby Shoes"] == ["click"] and shop["Wishlist"] == []
+    hit = {n.ref: n for n in parse("""- heading [level=3] [ref=e1]:
+  - link [ref=e2] [cursor=pointer]:
+    - generic [ref=e3]:
+      - text: rotor/
+      - emphasis [ref=e4]: Heli
+      - text: "-Game" """)}
+    assert hit["e1"].words == hit["e2"].words == "rotor/ Heli -Game" and not hit["e2"].name
     print("snapshot self-check: PASS")

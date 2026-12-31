@@ -15,6 +15,7 @@ class Node:
     rect: list[int] | None = None  # [left, top, right, bottom]
     offscreen: bool = False
     actions: list[str] = field(default_factory=list)
+    words: str = ""  # what stands inside an element listed without a name; for finding only, never part of what it is
     virtual: bool = False
     handle: int = 0  # the control's own window (classic Windows controls); finds it again when only its place changed
     children: list[str] = field(default_factory=list)
