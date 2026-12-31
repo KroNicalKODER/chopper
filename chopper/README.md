@@ -132,6 +132,8 @@ run (`cancel_replay(run_id)`; it also drops a held run). Every run gets its own 
 parallel too: a batch's pages are tabs of one put-away window (B27). A browser run that waits for Approve gives its place to the next one, at most
 `CHOPPER_REPLAY_MAX_WAITING` (20) open at once; a finished run's tab closes, a failed or unsent one stays. Check: `probes/verify_batch_tabs.py`. A Chrome that does not answer at once is waited for (`CHOPPER_BROWSER_ANSWER_TIMEOUT_S`, 15), never replaced: `probes/verify_busy_chrome.py`. What everyday websites do to a browser (empty pages, refusals, read-only and moving search boxes, names inside links, a crashed tab): `probes/verify_shop_traps.py`; 20 real ones, look only: `probes/bench_practice_sites.py --real`. Worker launches are serialized (inheritable pipe handles). Check: `probes/verify_parallel_runs.py`.
 
+After every change to finding or pressing: `probes/exam.py` (about a minute, offline) asks the same questions about frozen copies of real pages in `data/exam/` and fails if a number got worse than its mark.
+
 Repair (`trajectory/repair.py`, `docs/DB.md` D18): `repair_request(run_id)` returns the failed step,
 candidates, bundle (tree size, `find_near` of the last good element, desktop screenshot) and the steps;
 `repair_apply(run_id, proposal)` rejects permission-expanding changes, replays the patched draft and

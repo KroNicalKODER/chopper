@@ -6,6 +6,7 @@ Run: .\\.venv\\Scripts\\python.exe probes\\bench_practice_sites.py [part of a ta
 --chops: every task that worked is recorded as a Chop, then replayed twice without AI and judged from the page again.
 --real: 20 everyday websites instead: search, open a result, pick a sort order, next page. Look only, a fresh profile, no account; what a page
 wants to send to other companies is blocked. A robot check ends that site.
+--save (with --real): keeps each opened page as one frozen file in data/exam/, on this PC only; probes/exam.py asks its questions about them offline.
 """
 import asyncio
 import json
@@ -257,13 +258,34 @@ REAL = {  # site: (address, the word to look for)
     "stackoverflow": ("https://stackoverflow.com/questions", "python"), "youtube": ("https://www.youtube.com/", "helicopter"), "imdb": ("https://www.imdb.com/", "helicopter"),
     "goodreads": ("https://www.goodreads.com/search", "helicopter"), "openlibrary": ("https://openlibrary.org/", "helicopter"), "pypi": ("https://pypi.org/", "calendar"),
     "mdn": ("https://developer.mozilla.org/en-US/", "canvas"), "bbc": ("https://www.bbc.co.uk/search", "helicopter")}
+# Three rounds of 20 websites never used before (chosen 2026-12-31, before any was opened): "r1-", "r2-", "r3-" as part of a name.
+ROUNDS = (
+    """snapdeal https://www.snapdeal.com/ headphones|nykaa https://www.nykaa.com/ shampoo|pepperfry https://www.pepperfry.com/ chair|firstcry https://www.firstcry.com/ shoes
+    indiamart https://www.indiamart.com/ helmet|tatacliq https://www.tatacliq.com/ shoes|gutenberg https://www.gutenberg.org/ garden|arxiv https://arxiv.org/search/ helicopter
+    pubmed https://pubmed.ncbi.nlm.nih.gov/ calcium|archive https://archive.org/ helicopter|npm https://www.npmjs.com/ calendar|crates https://crates.io/ calendar
+    britannica https://www.britannica.com/ helicopter|merriam https://www.merriam-webster.com/ garden|allrecipes https://www.allrecipes.com/ pasta|goodfood https://www.bbcgoodfood.com/ pasta
+    metmuseum https://www.metmuseum.org/art/collection/search helmet|nasa https://www.nasa.gov/ helicopter|wikihow https://www.wikihow.com/Main-Page garden|ndtv https://www.ndtv.com/ helicopter""",
+    """meesho https://www.meesho.com/ shoes|lenskart https://www.lenskart.com/ glasses|bewakoof https://www.bewakoof.com/ shirt|jiomart https://www.jiomart.com/ biscuit
+    netmeds https://www.netmeds.com/ shampoo|onemg https://www.1mg.com/ shampoo|etsy https://www.etsy.com/ candle|walmart https://www.walmart.com/ chair
+    newegg https://www.newegg.com/ keyboard|hm https://www2.hm.com/en_in/index.html shirt|wiktionary https://en.wiktionary.org/wiki/Wiktionary:Main_Page garden|commons https://commons.wikimedia.org/wiki/Main_Page helicopter
+    nature https://www.nature.com/ helicopter|springer https://link.springer.com/ helicopter|foodfacts https://world.openfoodfacts.org/ chocolate|coursera https://www.coursera.org/ python
+    ted https://www.ted.com/talks garden|cambridge https://dictionary.cambridge.org/ garden|gitlab https://gitlab.com/explore calendar|python https://docs.python.org/3/ calendar""",
+    """boat https://www.boat-lifestyle.com/ headphones|wakefit https://www.wakefit.co/ pillow|bigbasket https://www.bigbasket.com/ biscuit|pharmeasy https://pharmeasy.in/ shampoo
+    target https://www.target.com/ chair|bestbuy https://www.bestbuy.com/ keyboard|uniqlo https://www.uniqlo.com/in/en/ shirt|puma https://in.puma.com/in/en shoes
+    adidas https://www.adidas.co.in/ shoes|loc https://www.loc.gov/ helicopter|europeana https://www.europeana.eu/en helmet|smithsonian https://www.si.edu/search helicopter
+    howstuffworks https://www.howstuffworks.com/ helicopter|instructables https://www.instructables.com/ lamp|rottentomatoes https://www.rottentomatoes.com/ garden|musicbrainz https://musicbrainz.org/ garden
+    dockerhub https://hub.docker.com/ python|huggingface https://huggingface.co/ calendar|khan https://www.khanacademy.org/ python|timesofindia https://timesofindia.indiatimes.com/ helicopter""")
+for n, sites in enumerate(ROUNDS, 1):
+    REAL.update({f"r{n}-{x.split()[0]}": tuple(x.split()[1:]) for x in re.split(r"[|\n]", sites)})
 BOT = re.compile(r"captcha|not a robot|unusual traffic|verify you are human|access denied|are you human|security check|request blocked", re.I)
 
 
 TRACKER = re.compile(r"doubleclick|google-?analytics|googletagmanager|googleadservices|googlesyndication|google\.[a-z.]+/(ads|pagead|ccm|gen_204)|facebook\.|clarity\.ms|bat\.bing|criteo|hotjar|segment\.(io|com)"
                      r"|branch\.io|appsflyer|adjust\.com|mixpanel|amplitude|moengage|clevertap|webengage|newrelic|nr-data|sentry|bugsnag|datadog|scorecardresearch|quantserve|taboola|outbrain|adsystem|adnxs|rubicon|pubmatic"
                      r"|omtrdc|demdex|2o7\.net|//(unagi|fls|dpm|sstats|smetrics|metrics|stats|analytics|telemetry|collector?|events?|beacons?|pixel|log(s|ging)?)[-.\w]*\.|/(collect|beacon|telemetry|analytics|pixel|log_event|csp-?report)\b", re.I)
-BLOCKED = []
+EXAM = Path(__file__).resolve().parents[2] / "data" / "exam"
+EXAM.mkdir(parents=True, exist_ok=True)
+BLOCKED, URLS, ARMED, ONE = [], [], threading.Event(), threading.Lock()  # one Chrome: whichever window's block is first takes the request
 # the page's text with that of its closed-off parts (MDN's results are one)
 DEEP = "function t(e) { return (e.innerText || '') + [...e.querySelectorAll('*')].filter(x => x.shadowRoot).map(x => [...x.shadowRoot.children].map(t).join(' ')).join(' ') }"
 
@@ -281,10 +303,8 @@ def quiet(w):
         if ok:
             return route.fallback()
         BLOCKED.append(site(req.url))
-        mine.append(req.url)
+        URLS.append(req.url)
         route.abort()
-
-    mine = []
 
     def arm(win):
         c = win.page.context
@@ -294,7 +314,7 @@ def quiet(w):
         return surface.ok({"v": 1})
     got = surface._run(w, arm)
     assert got["ok"], got  # without the block no real site is opened
-    return mine
+    ARMED.set()
 
 
 def leaks(p):
@@ -319,17 +339,19 @@ def leaks(p):
         fetch(o + '/post', {{method: 'POST', mode: 'no-cors', body: 'x'}}).catch(() => 0); fetch(o + '/keep', {{method: 'POST', mode: 'no-cors', keepalive: true, body: 'x'}}).catch(() => 0);
         new WebSocket('ws://localhost:{n}/ws'); new Image().src = '/plain.png'; fetch('/own', {{method: 'POST', body: 'x'}});</script>""".encode()
     p.open(f"http://127.0.0.1:{n}/")  # once without the block: every way out has to work, or the check below proves nothing
-    for _ in range(24):
+    for _ in range(0 if ARMED.is_set() else 24):
         time.sleep(0.5)
         free = [w for w in ("/collect", "/telemetry", "/b1", "/b2", "/post", "/keep", "/ws") if not any(f" {w}" in g for g in got)]
         if not free:
             break
-    assert not free, f"the test page did not even try {free}: {got}"
+    assert ARMED.is_set() or not free, f"the test page did not even try {free}: {got}"
     got.clear()
-    mine = quiet(p.w)  # before the first real site, and for the tabs they open
+    quiet(p.w)  # before the first real site, and for the tabs they open
     p.open(f"http://127.0.0.1:{n}/")
     for _ in range(24):
         time.sleep(0.5)
+        p.js("1")  # lets the window's own thread hear what the page asks for
+        mine = [u for u in URLS if f":{n}/" in u]
         if len(mine) >= 6 and any("/plain.png" in g for g in got) and any("/own" in g for g in got):
             break
     time.sleep(1)
@@ -341,7 +363,8 @@ def leaks(p):
 
 def real(w, sites):
     p = Page(w)
-    out = leaks(p)
+    with ONE:
+        out = leaks(p)
     print(f"{w}: the block holds, nothing got out of the test page" if not out else f"{w}: NOT STARTED, got out: {out}", flush=True)
     if out:
         return
@@ -434,14 +457,31 @@ def real(w, sites):
             time.sleep(1.5)
             return p.js("location.href + document.body.innerText.slice(0, 3000)") != before
 
+        def keep(what):
+            if "--save" not in sys.argv or did.get(what) != "ok":
+                return
+            def go(win):
+                cdp = win.page.context.new_cdp_session(win.page)
+                try:
+                    (EXAM / f"{name}_{what}.mhtml").write_text(cdp.send("Page.captureSnapshot", {"format": "mhtml"})["data"], encoding="utf-8", newline="")
+                finally:
+                    cdp.detach()
+                return surface.ok({})
+            if not (got := surface._run(w, go))["ok"]:
+                print(f"     {name}: page not kept: {got['error']['message'][:150]}", flush=True)
+
         ok = step("open", lambda: p.open(url) or True)
+        keep("open")
         if ok and step("search", search):
             found = p.js("location.href")
+            time.sleep(2) if "--save" in sys.argv else None
+            keep("search")
             step("sort", sort)
             step("next", following)
             p.log = []
             if step("again", lambda: p.open(found) or True):
                 step("result", result)
+                keep("result")
         print(f"     {name}: {len(BLOCKED)} requests blocked so far, most to {Counter(BLOCKED).most_common(4)}", flush=True)
         ROWS.append((name, "ok" if did and all(v == "ok" for v in did.values()) else "stopped", 0, did, []))
 
@@ -493,7 +533,7 @@ try:
     if CHOPS and "--real" not in sys.argv:
         todo = {w: [f for f in fs if f not in NOT_CHOPS and record(w, f)] for w, fs in todo.items()}
     if "--real" in sys.argv:
-        names = [n for n in REAL if re.search(only, n)]
+        names = [n for n in REAL if re.search(only or "^(?!r\\d-)", n)]  # without a name: the first 20
         todo = {f"site{i}": names[i::3] for i in range(3) if names[i::3]}
     ts = [threading.Thread(target=real if "--real" in sys.argv else replays if CHOPS else work, args=(w, fs)) for w, fs in todo.items()]
     for t in ts:

@@ -88,16 +88,18 @@ async def params(s, url):
 
 
 async def cancel(s):
-    marker = RUN / "after_cancel.txt"
+    marker, begun = RUN / "after_cancel.txt", RUN / "begun.txt"
     await call(s, "record_start", slug="probe-cancel", title="probe: cancel mid-run")
     sid = (await call(s, "start_session"))["data"]["session_id"]
-    await call(s, "run_command", argv=[sys.executable, "-c", "import time; time.sleep(4)"])
+    await call(s, "run_command", argv=[sys.executable, "-c", f"import time; open(r'{begun}', 'w').close(); time.sleep(4)"])
     await call(s, "run_command", argv=[sys.executable, "-c", f"open(r'{marker}', 'w').close()"])
     await call(s, "end_session", session_id=sid)
     await call(s, "record_stop")
     marker.unlink()
+    begun.unlink()
     task = asyncio.create_task(call(s, "replay", slug="probe-cancel"))
-    await asyncio.sleep(2.0)  # inside the 4 s step
+    while not begun.exists() and not task.done():  # until it is inside the 4 s step
+        await asyncio.sleep(0.05)
     await call(s, "cancel_replay")
     out = await task
     d = out["data"] if out["ok"] else {}

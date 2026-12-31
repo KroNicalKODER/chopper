@@ -54,6 +54,25 @@ ELEMENT_INFO_JS = r"""e => {
 }"""
 
 
+# What pressing this element really presses: the button or link around it, also across shadow roots, and every name a person could read on it.
+PRESS_JS = r"""e => {
+  const up = n => n.assignedSlot || n.parentElement || (n.getRootNode() instanceof ShadowRoot ? n.getRootNode().host : null);
+  let p = e;
+  while (p && !p.matches('a[href],button,input,select,textarea,summary,' + ['button', 'link', 'menuitem', 'tab', 'option', 'checkbox', 'radio', 'switch'].map(r => `[role=${r}]`).join())) p = up(p);
+  const real = !!p, own = !p || p === e;
+  p = p || e;
+  const tag = p.tagName.toLowerCase(), knob = tag === 'input' && ['submit', 'button', 'reset', 'image'].includes(p.type);
+  const names = [p.getAttribute('aria-label'), ...(p.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean).map(i => p.getRootNode().getElementById?.(i)?.textContent),
+                 tag === 'input' || tag === 'select' || tag === 'textarea' ? '' : p.innerText ?? p.textContent, knob ? p.value : '',
+                 ...[...p.querySelectorAll('slot')].flatMap(s => s.assignedNodes()).map(n => n.innerText ?? n.textContent)];
+  if (!names.some(n => /\p{L}/u.test(n || '')))
+    names.push(p.title, p.getAttribute('alt'), ...[...p.querySelectorAll('img[alt],[title],[aria-label],svg title')].map(n => n.getAttribute('alt') || n.getAttribute('title') || n.getAttribute('aria-label') || n.textContent));
+  const text = !knob && ['input', 'textarea', 'select'].includes(tag) || e.isContentEditable;
+  return {...(""" + ELEMENT_INFO_JS + r""")(p), real, own, text, role: p.getAttribute('role') || (tag === 'a' ? 'link' : knob ? 'button' : tag),
+          names: names.map(n => (n || '').replace(/\s+/g, ' ').trim().slice(0, 400)).filter(Boolean)};
+}"""
+
+
 # a click on one of these only opens or focuses it; its name is the form's question ("... post-employment restrictions?")
 _FIELDS = ("combobox", "textbox", "searchbox", "spinbutton", "listbox", "slider")
 
@@ -77,6 +96,24 @@ def browser_click_reason(role: str, name: str, info: dict[str, Any]) -> str | No
     if word := risky_word(name):
         return f"clicking {role} '{name}' looks like it sends or commits something ('{word}')"
     return None
+
+
+def press_reason(role: str, name: str, info: dict[str, Any]) -> str | None:
+    """The one rule for every way to press something (click, tick, Enter, Space). info: PRESS_JS of the element."""
+    role = role if info["own"] else info["role"]
+    words = [n for n in info["names"] if info["real"] or len(n.split()) <= guard_settings().link_words]  # a whole card of text is no button
+    return next((r for n in dict.fromkeys((name, *words)) if (r := browser_click_reason(role, n, info))), None)
+
+
+def key_reason(key: str, info: dict[str, Any] | None) -> str | None:
+    """A key on the focused element: Enter in a field sends it; Enter or Space on anything else presses it."""
+    key = key.rsplit("+", 1)[-1]
+    if not active() or not info or info["tag"] in ("body", "html") or key not in ("Enter", "NumpadEnter", "Space"):
+        return None
+    name = (info["names"] or [""])[0]
+    if info["text"] and not (key == "Space" and info["type"] in ("checkbox", "radio")):
+        return None if key == "Space" else browser_enter_reason(info["role"], name, info)
+    return None if key == "Space" and info["tag"] == "a" and info["role"] == "link" else press_reason(info["role"], name, info)
 
 
 # only words of consent: an option is often a plain fact ("Post-graduate", "Strongly agree")

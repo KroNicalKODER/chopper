@@ -416,6 +416,7 @@ class _Window:
         self.finished = False  # an extension tab of a finished job, still open until the user answers
         self.extension = False  # a tab in the user's Chrome, through Chopper's extension
         self.site = ""  # the site it is on, see _site
+        self.address = ""  # the last address looked at, without its #part: another one is a new page
         self.apart = False  # a second window on its site, opened for a reason (or by a replay): never reused
         self.filled = False  # something was typed or chosen in the page and not sent yet
         self.typed: tuple[str, str, str] | None = None  # the last text field: its ref, the page's address, its name
@@ -1128,6 +1129,20 @@ def _seen(page, look: Callable[[], Any]) -> Any:
             page.wait_for_load_state("domcontentloaded")
 
 
+def _arrived(w: _Window, page) -> dict[str, str]:
+    """Another page than the last one looked at: give an empty one time to show something, and say if it shows nothing or a refusal."""
+    if (address := page.url.partition("#")[0]) in ("", "about:blank", w.address):
+        return {}
+    end = time.monotonic() + browser_settings().empty_page_ms / 1000
+    while (empty := page.evaluate(_EMPTY_JS)) and time.monotonic() < end:  # it may fill itself, or load itself again
+        page.wait_for_timeout(100)
+    marker, w.address = _block_marker(page), address
+    if marker:
+        return {"user_needed": marker}  # a bot check: ask the user with request_user_browser
+    return {"empty": "the page opened but shows nothing; often a robot check that did not let this browser through. Look again after a few "
+                     "seconds; if it stays empty, ask the user with request_user_browser or use another site"} if empty else {}
+
+
 def _after(w: _Window, page, before: str, extra: dict[str, Any] | None = None) -> dict[str, Any]:
     if not page.is_closed():
         _settle(w, page)
@@ -1144,10 +1159,10 @@ def _after(w: _Window, page, before: str, extra: dict[str, Any] | None = None) -
     if w.page is not page:
         extra = {**(extra or {}), "new_tab" if page in w.before else "tab_closed": True}
         page = _require_page(w)
-    graph, title = _seen(page, lambda: (engine.build(_source(w, page))[0], page.title()))
+    news, graph, title = _seen(page, lambda: (_arrived(w, page), engine.build(_source(w, page))[0], page.title()))
     w.site = _site(page.url)
     data = {"window": w.name, "url": page.url, "title": title, "changed": engine.fingerprint(graph) != before,
-            **(extra or {})}
+            **news, **(extra or {})}
     _name_downloads(w, data)
     return ok(data, resolved_by=RESOLVED_BY, evidence_level=EVIDENCE_UNPROVEN)
 
@@ -1230,7 +1245,7 @@ def _needs_approval(w: _Window, reason: str, detail: dict[str, Any], loc=None) -
     user only; mark: frames it on the page itself once the user has the window up."""
     out = {"reason": reason, "screen": f"browser:{w.key}", "window": w.name, "detail": {"url": w.page.url if w.page else "", **detail}}
     try:
-        el = loc.element_handle(timeout=browser_settings().action_timeout_ms)
+        el = loc.element_handle(timeout=browser_settings().action_timeout_ms) if hasattr(loc, "element_handle") else loc
         out["look"], out["mark"] = _close_up(w.page, el), lambda: _run(w.name, lambda w: _mark(w, el))
     except Exception:
         pass  # best effort: the card then has its text only
@@ -1445,26 +1460,19 @@ def navigate(url: str, window: str = "main", second_window_reason: str = "") -> 
         def look():
             whole = _loaded(w, page)
             _settle(w, page, waited=True)
-            end = time.monotonic() + browser_settings().empty_page_ms / 1000
-            while page.evaluate(_EMPTY_JS) and time.monotonic() < end:  # it may fill itself, or load itself again
-                page.wait_for_timeout(100)
-            return whole, engine.build(_source(w, page))[0], page.title(), _block_marker(page)
-        whole, graph, title, marker = _seen(page, look)
-        data = {"window": w.name, "url": page.url, "title": title, "node_count": len(graph)}
+            w.address = ""  # opened anew, also when the address is the same
+            return whole, _arrived(w, page), engine.build(_source(w, page))[0], page.title()
+        whole, news, graph, title = _seen(page, look)
+        data = {"window": w.name, "url": page.url, "title": title, "node_count": len(graph), **news}
         data["browser"] = "extension" if w.extension else "chopper"
         _name_downloads(w, data)
         w.site = _site(page.url)
         if not whole:
             data["still_loading"] = "the page's text is there; some pictures or ads were still loading"
-        if not marker and page.evaluate(_EMPTY_JS):
-            data["empty"] = ("the page opened but shows nothing; often a robot check that did not let this browser through. Look again after a few "
-                             "seconds; if it stays empty, ask the user with request_user_browser or use another site")
         if asked != w.name:
             data["note"] = (f"This site is already open in window '{w.name}', so the page was opened there, in place of the one "
                             f"before, and window '{asked}' was not opened. Go on with window='{w.name}'. If you need both pages "
                             "at the same time, call browser_navigate again with second_window_reason.")
-        if marker:
-            data["user_needed"] = marker  # a bot check: ask the user with request_user_browser
         return ok(data, resolved_by="playwright_goto", evidence_level=EVIDENCE_UNPROVEN)
     out = _run(window, go, create=True)
     if ((out.get("error") or {}).get("details") or {}).get("opening"):  # about 1 new window in 100 is gone while it opens; nothing happened in it yet
@@ -1509,13 +1517,9 @@ def click(ref: str, window: str = "main", guarded: bool = True) -> dict[str, Any
         page = _require_page(w)
         loc, before = _checked_locator(w, page, ref, "click")
         if guarded:
-            node, info = engine.known(w.graph_key, ref), loc.evaluate(guard.ELEMENT_INFO_JS)
-            link = node  # words inside a link press the link: judged by its name and by their own
-            while link and link.role != "link":
-                link = engine.known(w.graph_key, link.parent) if link.parent else None
-            words = node.name or " ".join(loc.evaluate("e => e.innerText || e.textContent || ''").split())[:200]  # the snapshot leaves out a name its heading already has
-            if reason := guard.browser_click_reason("link" if link else node.role, words, info) or link and guard.browser_click_reason("link", link.name or link.words, info):
-                return _needs_approval(w, reason, {"action": "click", "element": f'{node.role} "{words}"'}, loc)
+            node, info = engine.known(w.graph_key, ref), loc.evaluate(guard.PRESS_JS)
+            if reason := guard.press_reason(node.role, node.name, info):
+                return _needs_approval(w, reason, {"action": "click", "element": f'{node.role} "{node.name or next(iter(info["names"]), "")}"'}, loc)
         else:
             _approved(w)
         opens, url = loc.evaluate(_NEW_TAB_JS), page.url
@@ -1817,9 +1821,15 @@ def wikipedia(query: str, max_chars: int | None = None) -> dict[str, Any]:
 
 
 _PIECE = 600_000  # bytes; about 800 KB as text, under Chrome's 1 MB per message
-_FOCUSED_JS = ("() => { const e = document.activeElement; if (!e || e === document.body) return null; "
-               "return {...(" + guard.ELEMENT_INFO_JS + ")(e), role: e.getAttribute('role') || e.tagName.toLowerCase(), "
-               "name: e.getAttribute('aria-label') || e.getAttribute('name') || e.id || ''}; }")
+_FOCUSED_JS = "() => { let e = document.activeElement; while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement; return e; }"
+
+
+def _focused(page):
+    """The element a key would reach, also inside frames and shadow roots."""
+    el = page.evaluate_handle(_FOCUSED_JS).as_element()
+    while el and (frame := el.content_frame()):
+        el = frame.evaluate_handle(_FOCUSED_JS).as_element()
+    return el
 
 
 def _give_file(w: _Window, box, path: Path) -> int | None:
@@ -1877,11 +1887,8 @@ def press_key(key: str, window: str = "main", guarded: bool = True) -> dict[str,
         page = _require_page(w)
         _acting(w, page)
         before = engine.fingerprint(engine.build(_source(w, page))[0])
-        if guarded and key.rsplit("+", 1)[-1] in ("Enter", "NumpadEnter"):
-            info = page.evaluate(_FOCUSED_JS)
-            if info and info["tag"] in ("input", "textarea", "select") or (info and info.get("in_form")):
-                if reason := guard.browser_enter_reason(info["role"], info["name"], info):
-                    return _needs_approval(w, reason, {"action": f"press {key}", "element": f'{info["role"]} "{info["name"]}"'}, page.locator("*:focus"))
+        if guarded and (el := _focused(page)) and (reason := guard.key_reason(key, info := el.evaluate(guard.PRESS_JS))):
+            return _needs_approval(w, reason, {"action": f"press {key}", "element": f'{info["role"]} "{next(iter(info["names"]), "")}"'}, el)
         if not guarded:
             _approved(w)
         page.keyboard.press(key)
@@ -1981,7 +1988,7 @@ def check(ref: str, checked: bool, window: str = "main", guarded: bool = True) -
         if loc.is_checked() == checked:
             return _after(w, page, before, {"value_verified": True, "unchanged": True})
         if guarded and checked:  # "I agree to the terms": same rule as clicking it
-            if reason := guard.browser_click_reason(node.role, node.name, loc.evaluate(guard.ELEMENT_INFO_JS)):
+            if reason := guard.press_reason(node.role, node.name, loc.evaluate(guard.PRESS_JS)):
                 return _needs_approval(w, reason, {"action": "check", "element": f'{node.role} "{node.name}"'}, loc)
         elif not guarded:
             _approved(w)

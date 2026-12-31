@@ -21,6 +21,7 @@ PAGES = {
     "/late": "<title></title><script>setTimeout(() => document.body.innerHTML = '<h1>Shop</h1>', 1500)</script>",
     "/empty": "<title></title><script>window.waf = 1</script>",
     "/denied": "<title>Access Denied</title><h1>Access Denied</h1>",
+    "/doors": "<title>doors</title><a href='/denied'>Tents</a> <a href='/empty'>Boats</a> <a href='/late'>Shoes</a> <a href='#x'>Top</a>",
     "/cut": "<title>cut</title><h1>Tents</h1>",
     "/readonly": "<title>r</title><input readonly placeholder='Search for phones' onclick=\"this.outerHTML = '<input placeholder=\\'Search for phones\\'>'\">",
     "/starting": "<title>s</title><input placeholder='Search shoes' oninput=\"if (!window.up) { this.value = ''; setTimeout(() => window.up = 1, 200) }\">",
@@ -78,6 +79,13 @@ try:
     check("3 a page that stays empty is said to be empty", empty["ok"] and "empty" in empty["data"])
     denied = surface.navigate(f"{base}/denied")
     check("4 a refusal is named", denied["data"].get("user_needed") == "access denied", denied["data"])
+    said = {}
+    for name in ("Tents", "Boats", "Shoes", "Top"):
+        surface.navigate(f"{base}/doors")
+        said[name] = surface.click(ref(name))["data"]
+    check("4a a click that ends on a refusal, an empty or a late page says the same as opening it",
+          said["Tents"].get("user_needed") == "access denied" and "empty" in said["Boats"]
+          and not {"empty", "user_needed"} & {*said["Shoes"], *said["Top"]} and said["Shoes"]["changed"], said)
     surface.navigate(f"{base}/readonly")
     t = time.monotonic()
     ro = surface.type_text(ref("Search for phones"), "tent", False)
@@ -131,4 +139,4 @@ try:
 finally:
     surface.shutdown()
 print(f"\n{sum(CHECKS)}/{len(CHECKS)}; {RUN}", flush=True)
-os._exit(0 if all(CHECKS) and len(CHECKS) == 17 else 1)
+os._exit(0 if all(CHECKS) and len(CHECKS) == 18 else 1)
